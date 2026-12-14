@@ -46,6 +46,9 @@
         <q-item clickable :to="{ name: 'scenes' }">
           <q-item-section avatar><q-icon name="movie" /></q-item-section><q-item-section>Scenes</q-item-section>
         </q-item>
+        <q-item clickable :to="{ name: 'hub' }">
+          <q-item-section avatar><q-icon name="router" /></q-item-section><q-item-section>Hub check</q-item-section>
+        </q-item>
         <q-item clickable :to="{ name: 'events' }">
           <q-item-section avatar><q-icon name="receipt_long" /></q-item-section><q-item-section>Event log</q-item-section>
         </q-item>

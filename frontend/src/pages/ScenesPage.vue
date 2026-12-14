@@ -1,143 +1,286 @@
 <template>
   <q-page padding>
-    <div class="row items-center q-mb-lg">
-      <div class="text-h5 text-weight-bold">Scenes</div>
+    <div class="row items-center q-mb-md">
+      <div>
+        <div class="text-h5 text-weight-bold">Scenes</div>
+        <div class="text-caption text-grey-7">
+          {{ userScenes.length }} scenes found in your devices' link databases
+          <span v-if="systemCount"> · {{ systemCount }} system links</span>
+        </div>
+      </div>
       <q-space />
-      <q-btn color="primary" unelevated icon="add" label="New scene" @click="openNew" />
+      <q-btn color="primary" unelevated icon="add" label="New scene" data-testid="scene-new" @click="openNew" />
     </div>
 
-    <div v-if="!store.scenes.length" class="text-grey-6 q-pa-xl text-center">
+    <!-- unsynced edits across devices -->
+    <q-banner v-if="store.pendingDiff" rounded class="bg-amber-1 text-amber-10 q-mb-md" data-testid="scenes-pending">
+      <template #avatar><q-icon name="edit_note" color="amber-9" /></template>
+      {{ store.pendingDiff }} unsynced change(s) across your devices — scenes show their new configuration,
+      the devices still have the old one until you Sync.
+      <template #action>
+        <q-btn flat color="negative" icon="undo" label="Revert all" :loading="reverting" data-testid="scenes-revert" @click="revertAll" />
+        <q-btn unelevated color="primary" icon="cloud_upload" label="Sync all" :disable="!store.editsEnabled" :loading="syncing"
+               data-testid="scenes-sync" @click="syncAll">
+          <q-tooltip v-if="!store.editsEnabled">Turn off Read-only in the top bar to write to the devices</q-tooltip>
+        </q-btn>
+      </template>
+    </q-banner>
+
+    <!-- filters -->
+    <div class="row items-center q-gutter-sm q-mb-md">
+      <q-input v-model="search" dense outlined clearable placeholder="Search scene, device, button…" style="min-width: 260px"
+               data-testid="scene-search">
+        <template #prepend><q-icon name="search" /></template>
+      </q-input>
+      <q-btn-toggle v-model="healthFilter" dense no-caps unelevated toggle-color="primary" color="grey-2" text-color="grey-8"
+                    :options="[{ value: 'all', label: 'All' }, { value: 'working', label: 'Working' }, { value: 'attention', label: 'Needs work' }]" />
+      <q-toggle v-model="showSystem" dense color="grey-7" label="Show system links" data-testid="scene-system-toggle">
+        <q-tooltip>Hub management (hub group 0) and devices reporting their state to the hub</q-tooltip>
+      </q-toggle>
+      <q-chip v-if="focusKey" removable color="primary" text-color="white" @remove="focusKey = null">one scene</q-chip>
+      <q-space />
+      <div class="text-caption text-grey-6">showing {{ visible.length }}</div>
+    </div>
+
+    <div v-if="!visible.length" class="text-grey-6 q-pa-xl text-center">
       <q-icon name="movie" size="48px" class="q-mb-sm" /><br />
-      No scenes yet. Create one to control several devices with a single group.
+      {{ loaded ? 'No scenes match these filters.' : 'Reading link databases…' }}
     </div>
 
     <div class="row q-col-gutter-md">
-      <div v-for="s in store.scenes" :key="s.name" class="col-12 col-sm-6 col-md-4">
-        <q-card flat bordered>
-          <q-card-section class="row items-center">
-            <q-avatar color="accent" text-color="white" icon="movie" />
-            <div class="q-ml-md">
-              <div class="text-subtitle1 text-weight-medium">{{ s.name }}</div>
-              <div class="text-caption text-grey-7">group {{ s.group }} · {{ s.members.length }} devices</div>
-              <div v-if="s.keypad" class="text-caption text-primary">
-                <q-icon name="dialpad" size="14px" /> {{ s.keypad }} · {{ btnLabel(s.button) }}
+      <div v-for="s in visible" :key="s.key" class="col-12 col-md-6 col-lg-4">
+        <q-card flat bordered class="fit column" data-testid="scene-card" :data-key="s.key" :data-health="s.health" :data-kind="s.kind">
+          <q-card-section class="row items-center no-wrap q-pb-sm">
+            <q-avatar :color="AVATAR[s.health]" text-color="white" :icon="s.controllerIsHub ? 'router' : s.button ? 'dialpad' : 'lightbulb'" size="40px" />
+            <div class="q-ml-md col overflow-hidden">
+              <div class="text-subtitle1 text-weight-medium ellipsis cursor-pointer" data-testid="scene-title">
+                {{ s.title }} <q-icon name="edit" size="14px" color="grey-5" />
+                <q-popup-edit :model-value="s.name || ''" v-slot="scope" buttons @save="(v) => rename(s, v)">
+                  <q-input v-model="scope.value" dense autofocus maxlength="80" placeholder="Scene name" @keyup.enter="scope.set"
+                           data-testid="scene-rename-input" />
+                </q-popup-edit>
+              </div>
+              <div class="text-caption text-grey-7 ellipsis">
+                <span v-if="s.name">{{ s.trigger }} · </span>{{ live(s).length }} member(s)
               </div>
             </div>
+            <q-chip dense square :color="CHIP[s.health].color" :text-color="CHIP[s.health].text" :icon="CHIP[s.health].icon"
+                    data-testid="scene-health">{{ CHIP[s.health].label }}</q-chip>
+            <q-chip v-if="s.hubCantHear" dense square clickable color="red-1" text-color="red-9" icon="hearing_disabled"
+                    data-testid="scene-hub-deaf" @click="$router.push({ name: 'hub' })">
+              hub can't hear<q-tooltip>{{ s.controller }} sends this to the hub, but the hub has no record for it — fix it on Hub check</q-tooltip>
+            </q-chip>
           </q-card-section>
-          <q-list dense>
-            <q-item v-for="m in s.members" :key="m.device">
-              <q-item-section avatar><q-icon name="lightbulb" color="grey-5" size="18px" /></q-item-section>
-              <q-item-section>{{ m.device }}</q-item-section>
-              <q-item-section side class="text-caption">{{ levelPct(m.data[0]) }}%</q-item-section>
+
+          <q-list dense class="col">
+            <q-item v-for="m in s.members" :key="m.addr" data-testid="scene-member-row" :data-member="m.name" :data-state="m.state">
+              <q-item-section avatar style="min-width: 28px">
+                <q-icon :name="STATE[m.state].icon" :color="STATE[m.state].color" size="18px">
+                  <q-tooltip max-width="300px">{{ stateText(s, m) }}</q-tooltip>
+                </q-icon>
+              </q-item-section>
+              <q-item-section>
+                <q-item-label :class="{ 'text-strike text-grey-6': m.state === 'removing' }">
+                  <router-link v-if="m.known" :to="{ name: 'device', params: { name: m.name } }" class="member-link">{{ m.name }}</router-link>
+                  <span v-else class="mono">{{ m.name }}</span>
+                  <q-badge v-if="m.pending" color="amber-2" text-color="amber-10" label="unsynced" class="q-ml-xs" />
+                </q-item-label>
+              </q-item-section>
+              <q-item-section side class="text-caption">
+                <span v-if="m.levelPct != null">{{ m.levelPct }}% · {{ m.ramp }}<span v-if="m.button"> · {{ m.button }}</span></span>
+                <span v-else class="text-grey-5">—</span>
+              </q-item-section>
+              <q-item-section v-if="(m.state === 'broken' && m.known) || m.state === 'unconfirmed'" side>
+                <q-btn flat round dense size="sm" icon="build" color="amber-9" data-testid="member-fix" @click="fixMember(s, m)">
+                  <q-tooltip>{{ m.state === 'broken' ? `Add the responder record on ${m.name}` : `Add the controller record on ${s.controller}` }}</q-tooltip>
+                </q-btn>
+              </q-item-section>
             </q-item>
           </q-list>
+
           <q-separator />
           <q-card-actions>
-            <q-btn flat dense color="positive" icon="play_arrow" label="On" @click="trigger(s, true)" />
-            <q-btn flat dense color="grey-8" icon="stop" label="Off" @click="trigger(s, false)" />
+            <template v-if="mirrorOf(s)">
+              <q-btn flat dense color="positive" icon="play_arrow" label="On" data-testid="scene-on" @click="run(s, true)" />
+              <q-btn flat dense color="grey-8" icon="stop" label="Off" data-testid="scene-off" @click="run(s, false)" />
+              <span v-if="!s.runnable" class="text-caption text-grey-6 q-ml-xs">via hub group {{ mirrorOf(s).group }}</span>
+            </template>
+            <template v-else>
+              <q-btn flat dense color="grey-5" icon="play_arrow" label="On" disable data-testid="scene-on">
+              </q-btn>
+              <q-btn v-if="s.kind === 'scene' && live(s).some(respondsLive) && hubDevice" flat dense no-caps color="primary"
+                     icon="smart_button" label="Make runnable" data-testid="scene-mirror" @click="makeRunnable(s)">
+                <q-tooltip>The app can only start scenes the hub controls: create a hub scene with the same members</q-tooltip>
+              </q-btn>
+            </template>
             <q-space />
-            <q-btn flat dense color="primary" icon="cable" label="Wire up" @click="apply(s)" />
-            <q-btn flat dense round color="negative" icon="delete" @click="remove(s)" />
+            <q-btn flat dense round icon="edit" color="grey-8" data-testid="scene-edit" @click="openEdit(s)"><q-tooltip>Edit scene</q-tooltip></q-btn>
+            <q-btn flat dense round icon="delete" color="negative" data-testid="scene-delete" @click="deleteScene(s)"><q-tooltip>Delete scene</q-tooltip></q-btn>
           </q-card-actions>
         </q-card>
       </div>
     </div>
 
-    <!-- editor -->
-    <q-dialog v-model="editor.open">
-      <q-card style="min-width: 440px">
-        <q-card-section class="bg-accent text-white text-h6">New scene</q-card-section>
-        <q-card-section class="q-gutter-md">
-          <q-input v-model="editor.name" outlined dense label="Scene name" autofocus />
-          <q-input v-model.number="editor.group" type="number" outlined dense label="Group number"
-                   hint="A unique channel across your network" />
-          <div class="row q-col-gutter-sm">
-            <q-select class="col" v-model="editor.keypad" :options="keypadOptions" emit-value map-options
-                      outlined dense clearable label="Triggered by keypad (optional)" />
-            <q-select v-if="editor.keypad" class="col-5" v-model="editor.button" :options="BUTTONS"
-                      emit-value map-options outlined dense label="Button" />
-          </div>
-          <div class="text-subtitle2">Members</div>
-          <div v-for="(m, i) in editor.members" :key="i" class="row items-center q-gutter-sm">
-            <q-select v-model="m.device" :options="deviceNames" outlined dense label="Device" class="col" />
-            <div class="col-4">
-              <div class="text-caption">{{ m.pct }}%</div>
-              <q-slider v-model="m.pct" :min="0" :max="100" dense color="primary" />
-            </div>
-            <q-btn flat round dense icon="close" color="grey-6" @click="editor.members.splice(i, 1)" />
-          </div>
-          <q-btn flat dense color="primary" icon="add" label="Add device" @click="addMember" />
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
-          <q-btn unelevated color="accent" label="Save" :disable="!editor.name" @click="save" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <SceneDialog v-model="dialog.open" :original="dialog.original" :devices="store.devices" :scenes="scenes" :on-save="saveScene" />
   </q-page>
 </template>
 
 <script setup>
-import { reactive, computed, onMounted } from 'vue'
+// Scenes found in the devices' link databases (controller + group), edited as
+// record operations on the offline working copy. See docs/scenes_design.md.
+import { computed, reactive, ref, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
-import { api } from '@/api'
-import { levelToPct, pctToLevel, BUTTONS, buttonLabel } from '@/lib/insteon'
+import { deriveScenes, hubMirror, freeHubGroup, isHub, planDeleteScene, planFixMember, planMirror } from '@/lib/scenes'
+import SceneDialog from '@/components/SceneDialog.vue'
 
 const store = useInsteonStore()
+const route = useRoute()
 const $q = useQuasar()
-const deviceNames = computed(() =>
-  store.devices.filter((d) => d.model !== 'modem').map((d) => d.name))
-const keypadOptions = computed(() =>
-  store.devices.filter((d) => d.model === '2487S').map((d) => ({ label: d.name, value: d.name })))
-const levelPct = levelToPct
-const btnLabel = buttonLabel
 
-const editor = reactive({ open: false, name: '', group: 1, members: [], keypad: null, button: 3 })
-function openNew() {
-  Object.assign(editor, { open: true, name: '', group: suggestGroup(), members: [], keypad: null, button: 3 })
+const AVATAR = { working: 'positive', partial: 'amber-8', dead: 'red-5', deleting: 'grey-5' }
+const CHIP = {
+  working: { label: 'working', color: 'green-1', text: 'green-9', icon: 'check_circle' },
+  partial: { label: 'partly working', color: 'amber-1', text: 'amber-10', icon: 'warning' },
+  dead: { label: 'dead', color: 'red-1', text: 'red-9', icon: 'block' },
+  deleting: { label: 'being deleted', color: 'grey-3', text: 'grey-8', icon: 'delete' },
 }
-function suggestGroup() {
-  const used = new Set(store.scenes.map((s) => s.group))
-  let g = 1
-  while (used.has(g)) g++
-  return g
+const STATE = {
+  ok: { icon: 'check_circle', color: 'positive' },
+  unconfirmed: { icon: 'error_outline', color: 'amber-8' },
+  broken: { icon: 'block', color: 'negative' },
+  unknown: { icon: 'help_outline', color: 'grey-6' },
+  removing: { icon: 'remove_circle_outline', color: 'grey-5' },
 }
-function addMember() {
-  editor.members.push({ device: deviceNames.value[0] || '', pct: 100 })
+function stateText(s, m) {
+  return {
+    ok: `${m.name} holds the responder record and ${s.controller} lists it — works.`,
+    unconfirmed: `${m.name} reacts to the broadcast, but ${s.controller} has no controller record for it, so it can't confirm (less reliable).`,
+    broken: `${s.controller} lists ${m.name}, but ${m.name} has no responder record — it won't react.`,
+    unknown: m.known ? `${m.name}'s link database isn't loaded.` : `${m.name} isn't a configured device.`,
+    removing: 'Being removed on the next Sync.',
+  }[m.state]
 }
-async function save() {
-  const scene = {
-    name: editor.name,
-    group: editor.group,
-    keypad: editor.keypad || null,
-    button: editor.button,
-    members: editor.members
-      .filter((m) => m.device)
-      .map((m) => ({ device: m.device, role: 'responder', data: [pctToLevel(m.pct), 28, 1] })),
+
+const loaded = ref(false)
+const ctx = computed(() => ({ devices: store.devices, aldbByName: store.aldbCache, sceneNames: store.sceneNames || {} }))
+const scenes = computed(() => deriveScenes(ctx.value))
+const userScenes = computed(() => scenes.value.filter((s) => s.kind === 'scene'))
+const systemCount = computed(() => scenes.value.length - userScenes.value.length)
+const hubDevice = computed(() => store.devices.find((d) => isHub(d.model)) || null)
+const live = (s) => s.members.filter((m) => m.state !== 'removing')
+const respondsLive = (m) => m.state === 'ok' || m.state === 'unconfirmed'
+const mirrorOf = (s) => hubMirror(s, scenes.value)
+
+const search = ref('')
+const healthFilter = ref('all')
+const showSystem = ref(false)
+const focusKey = ref(route.query.scene ? String(route.query.scene) : null)
+const visible = computed(() => {
+  const q = (search.value || '').trim().toLowerCase()
+  return scenes.value.filter((s) => {
+    if (focusKey.value) return s.key === focusKey.value
+    if (!showSystem.value && s.kind !== 'scene') return false
+    if (healthFilter.value === 'working' && s.health !== 'working') return false
+    if (healthFilter.value === 'attention' && s.health === 'working') return false
+    if (!q) return true
+    return [s.title, s.trigger, s.controller, ...s.members.map((m) => m.name)].join(' ').toLowerCase().includes(q)
+  })
+})
+
+// --- running record operations (offline working copy) -------------------------
+async function runOps(ops) {
+  for (const o of ops) {
+    const key = { device: o.device, address: o.address, group: o.group, is_controller: o.is_controller }
+    if (o.op === 'delete') await store.removeLinkRecord(key)
+    else await store.upsertRecord({ ...key, data: o.data, ...(o.original ? { original: o.original } : {}) })
   }
-  await store.saveScene(scene)
-  editor.open = false
-  $q.notify({ type: 'positive', message: `Scene "${scene.name}" saved` })
+  await store.loadAllAldb()
 }
-async function remove(s) {
-  await store.deleteScene(s.name)
-  $q.notify({ message: `Deleted "${s.name}"` })
+
+async function rename(s, name) {
+  await store.setSceneName(s.key, name || '')
 }
-async function apply(s) {
-  $q.notify({ message: `Wiring up "${s.name}"…` })
+
+const dialog = reactive({ open: false, original: null })
+function openNew() { Object.assign(dialog, { open: true, original: null }) }
+function openEdit(s) { Object.assign(dialog, { open: true, original: s }) }
+async function saveScene({ ops, name, key, oldKey }) {
+  await runOps(ops)
+  if (oldKey && oldKey !== key) await store.setSceneName(oldKey, '') // the name follows the scene
+  if (name || (oldKey && store.sceneNames[oldKey])) await store.setSceneName(key, name)
+  $q.notify({ type: 'positive', message: `Scene saved — ${ops.length} record change(s), not synced yet`, timeout: 2000 })
+}
+
+function deleteScene(s) {
+  const ops = planDeleteScene(s)
+  $q.dialog({
+    title: `Delete ${s.title}?`,
+    message: `Removes ${ops.length} record(s) from ${new Set(ops.map((o) => o.device)).size} device(s) on the next Sync.`,
+    cancel: true,
+    ok: { label: 'Delete', color: 'negative' },
+  }).onOk(async () => {
+    await runOps(ops)
+    if (store.sceneNames[s.key]) await store.setSceneName(s.key, '')
+    $q.notify({ message: `${s.title} deleted (not synced yet)`, timeout: 1500 })
+  })
+}
+
+async function fixMember(s, m) {
+  await runOps(planFixMember(s, m))
+  $q.notify({ type: 'positive', message: `Fixed ${m.name} in ${s.title} (not synced yet)`, timeout: 1500 })
+}
+
+async function makeRunnable(s) {
+  const hub = hubDevice.value
+  const group = freeHubGroup(scenes.value, hub.address)
+  await runOps(planMirror(s, hub, group))
+  await store.setSceneName(`${hub.address.toUpperCase()}|${group}`, `${s.title} (app)`)
+  $q.notify({ type: 'positive', message: `Hub group ${group} now mirrors ${s.title} — Sync to apply`, timeout: 2500 })
+}
+
+async function run(s, on) {
+  const m = mirrorOf(s)
   try {
-    await store.applyScene(s.name)
-    $q.notify({ type: 'positive', message: `"${s.name}" wired up on the devices` })
-  } catch (e) {
-    $q.notify({ type: 'negative', message: `Failed: ${e}` })
-  }
-}
-async function trigger(s, on) {
-  if (on) await api.sceneOn(s.group)
-  else await api.sceneOff(s.group)
-  $q.notify({ message: `Scene ${s.name} ${on ? 'on' : 'off'}`, timeout: 900 })
+    if (on) await store.sceneOn(m.group)
+    else await store.sceneOff(m.group)
+    $q.notify({ message: `${s.title} ${on ? 'on' : 'off'}${s.pending ? ' (unsynced changes not on the devices yet)' : ''}`, timeout: 1500 })
+  } catch { /* surfaced by global toast */ }
 }
 
-onMounted(() => store.loadScenes())
+const syncing = ref(false)
+const reverting = ref(false)
+async function syncAll() {
+  syncing.value = true
+  try {
+    await store.writeAll()
+    await store.loadAllAldb()
+    $q.notify({ type: 'positive', message: 'Synced all devices' })
+  } catch { /* surfaced by global toast */ } finally { syncing.value = false }
+}
+function revertAll() {
+  $q.dialog({
+    title: 'Revert all unsynced changes?',
+    message: `Discard ${store.pendingDiff} change(s) on every device. The devices themselves are not touched.`,
+    cancel: true, ok: { label: 'Revert all', color: 'negative' },
+  }).onOk(async () => {
+    reverting.value = true
+    try {
+      await store.revertAll()
+      await store.loadAllAldb()
+    } finally { reverting.value = false }
+  })
+}
+
+onMounted(async () => {
+  if (!store.devices.length) await store.loadDevices().catch(() => {})
+  await Promise.all([store.loadSceneNames(), store.loadAllAldb().catch(() => {}), store.refreshDiff()])
+  loaded.value = true
+})
 </script>
+
+<style scoped>
+.member-link { color: #4f46e5; text-decoration: none; }
+.member-link:hover { text-decoration: underline; }
+</style>

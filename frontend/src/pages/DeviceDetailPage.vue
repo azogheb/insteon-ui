@@ -23,6 +23,10 @@
         <div class="row q-gutter-xs items-center no-wrap">
           <q-chip v-if="summary.pending" dense color="amber-2" text-color="amber-10" icon="edit_note">{{ summary.pending }} unsynced</q-chip>
           <q-chip v-if="summary.incomplete" dense color="orange-2" text-color="orange-10" icon="warning">incomplete read</q-chip>
+          <q-chip v-if="summary.hubIssues" dense clickable color="red-1" text-color="red-9" icon="router" data-testid="detail-hub-chip"
+                  @click="$router.push({ name: 'hub' })">
+            hub: {{ summary.hubIssues }} issue(s)<q-tooltip>Open Hub check to see and fix them</q-tooltip>
+          </q-chip>
           <q-chip v-if="summary.noHubLink" dense color="amber-1" text-color="amber-10" icon="link_off">
             no hub link
             <q-tooltip>This device's link database has no record for the hub, so the hub can't hear it.</q-tooltip>
@@ -185,7 +189,7 @@
       </template>
 
       <RecordDialog v-model="dialog.open" :mode="dialog.mode" :device="dialog.device" :initial="dialog.initial"
-                    :devices="store.devices" :scenes-by-group="ctx.scenesByGroup" :partner-for="partnerForDialog"
+                    :devices="store.devices" :scene-names="ctx.sceneNames" :partner-for="partnerForDialog"
                     :on-save="saveRecord" />
     </template>
   </q-page>
@@ -210,7 +214,7 @@ const isHubDevice = computed(() => ['2413U', '2448A7', 'modem'].includes(device.
 const ctx = computed(() => ({
   devices: store.devices,
   aldbByName: store.aldbCache,
-  scenesByGroup: Object.fromEntries((Array.isArray(store.scenes) ? store.scenes : []).map((s) => [s.group, s.name])),
+  sceneNames: store.sceneNames || {},
 }))
 const rows = computed(() => linkRows(name.value, ctx.value))
 const summary = computed(() => deviceSummary(name.value, ctx.value))
@@ -234,7 +238,7 @@ const tiles = computed(() => [
   { key: 'links', label: 'Links', value: summary.value.links, hint: 'records in this device', tone: 'plain' },
   { key: 'controls', label: 'Controls', value: summary.value.controls, hint: 'devices it controls', tone: 'plain' },
   { key: 'controlledBy', label: 'Controlled by', value: summary.value.controlledBy, hint: 'devices controlling it', tone: 'plain' },
-  { key: 'oneSided', label: 'One-sided', value: summary.value.oneSided, hint: 'missing the other end', tone: 'warn' },
+  { key: 'oneSided', label: 'One-sided', value: summary.value.oneSided, hint: 'device links missing the other end', tone: 'warn' },
   { key: 'pending', label: 'Unsynced', value: summary.value.pending, hint: 'changes not written yet', tone: 'warn' },
 ])
 function applyTile(key) {
@@ -242,7 +246,7 @@ function applyTile(key) {
   activeTile.value = key
   if (key === 'controls') filters.direction = 'ctrl'
   if (key === 'controlledBy') filters.direction = 'resp'
-  if (key === 'oneSided') filters.oneSidedOnly = true
+  if (key === 'oneSided') { filters.oneSidedOnly = true; filters.hideHub = true } // hub: see Hub check
   if (key === 'pending') filters.pendingOnly = true
 }
 
@@ -364,7 +368,7 @@ watch(name, resetFilters)
 if (route.query.show) applyTile(String(route.query.show))
 onMounted(async () => {
   if (!store.devices.length) await store.loadDevices()
-  store.loadScenes().catch(() => {})
+  store.loadSceneNames()
   await store.loadAllAldb().catch(() => {})
 })
 </script>

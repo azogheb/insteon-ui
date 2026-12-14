@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import { test, expect } from '@playwright/test'
 import { mockApi, house } from './mock.js'
+import { hubIssues } from './expect.js'
 
 const HUB = new Set(['2413U', '2448A7', 'modem'])
 const byName = Object.fromEntries(house.devices.map((d) => [d.name, d]))
@@ -24,12 +25,14 @@ function expected(name) {
   const respOthers = new Set(rs.filter((r) => !r.is_controller).map((r) => r.addr.toUpperCase()))
   const counts = { ok: 0, missing: 0, unknown: 0 }
   rs.forEach((r) => { counts[both(name, r)] += 1 })
+  // device-to-device one-sided (hub links are judged by the hub check)
+  const oneSided = rs.filter((r) => both(name, r) === 'missing' && !HUB.has(byAddr[r.addr.toUpperCase()]?.model)).length
   const hubRows = rs.filter((r) => HUB.has(byAddr[r.addr.toUpperCase()]?.model)).length
   const noHubLink = !HUB.has(byName[name].model) && hubRows === 0
   return {
     rows: rs.length, ctrl: rs.filter((r) => r.is_controller).length, counts, hubRows,
-    controls: ctrlOthers.size, controlledBy: respOthers.size,
-    attention: counts.missing > 0 || (house.aldb[name]?.pending || 0) > 0 || noHubLink,
+    controls: ctrlOthers.size, controlledBy: respOthers.size, oneSided, hubIssues: hubIssues(name),
+    attention: oneSided > 0 || (house.aldb[name]?.pending || 0) > 0 || noHubLink || hubIssues(name) > 0,
   }
 }
 
@@ -67,14 +70,14 @@ test('D2 both-ends check matches the fixture; one-sided filter isolates them', a
     for (const [k, n] of Object.entries(e.counts)) {
       await expect(page.locator(`[data-testid="both"][data-both="${k}"]`), `${name} ${k}`).toHaveCount(n)
     }
-    await expect(page.getByTestId('tile-oneSided')).toContainText(String(e.counts.missing))
-    if (e.counts.missing) {
+    await expect(page.getByTestId('tile-oneSided')).toContainText(String(e.oneSided))
+    if (e.oneSided) {
       await page.getByTestId('tile-oneSided').click()
-      await expect(tableRows(page)).toHaveCount(e.counts.missing)
+      await expect(tableRows(page)).toHaveCount(e.oneSided)
       await expect(page.locator('[data-testid="both"][data-both="ok"]')).toHaveCount(0)
     }
   }
-  expect(expected('Master Bedroom').counts.missing, 'fixture has one-sided links to show').toBeGreaterThan(0)
+  expect(expected('Master Bedroom').oneSided, 'fixture has device-to-device one-sided links').toBeGreaterThan(0)
 })
 
 test('D3 controller rows show the on-level stored on the partner', async ({ page }) => {
@@ -144,7 +147,8 @@ test('D6 cards show link insights; search and needs-attention filter them', asyn
     const ins = page.locator(`[data-testid="device-card"][data-device="${d.name}"] [data-testid="card-insights"]`)
     await expect(ins).toHaveAttribute('data-controls', String(e.controls))
     await expect(ins).toHaveAttribute('data-controlled-by', String(e.controlledBy))
-    await expect(ins).toHaveAttribute('data-one-sided', String(e.counts.missing))
+    await expect(ins).toHaveAttribute('data-one-sided', String(e.oneSided))
+    await expect(ins).toHaveAttribute('data-hub-issues', String(e.hubIssues))
   }
   const attention = house.devices.filter((d) => expected(d.name).attention).map((d) => d.name).sort()
   await page.getByTestId('attention-toggle').click()
@@ -159,14 +163,14 @@ test('D6 cards show link insights; search and needs-attention filter them', asyn
   await page.getByTestId('device-search').fill('Master')
   await page.locator('[data-testid="device-card"][data-device="Master Bedroom"] [data-testid="chip-one-sided"]').click()
   await expect(page.getByTestId('device-title')).toHaveText('Master Bedroom')
-  await expect(tableRows(page)).toHaveCount(expected('Master Bedroom').counts.missing)
+  await expect(tableRows(page)).toHaveCount(expected('Master Bedroom').oneSided)
 })
 
 test('D7 CSV export contains the visible rows', async ({ page }) => {
   const name = 'Master Bedroom'
   await openDetails(page, name)
   await page.getByTestId('tile-oneSided').click()
-  const visible = expected(name).counts.missing
+  const visible = expected(name).oneSided
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-csv').click()])
   expect(download.suggestedFilename()).toBe('master-bedroom-links.csv')
   const text = fs.readFileSync(await download.path(), 'utf8').trim().split('\n')

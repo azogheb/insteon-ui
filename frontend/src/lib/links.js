@@ -6,6 +6,7 @@
 // a controller record (address B, group g) and the responder a responder record
 // (address A, group g). A record whose partner is missing is a "one-sided" link.
 import { isKeypad, KEYPAD_BUTTONS, levelToPct, rampLabel } from './insteon'
+import { hubCheck } from './hub'
 
 const HUB_MODELS = new Set(['2413U', '2448A7', 'modem'])
 const isHub = (model) => HUB_MODELS.has(model)
@@ -14,7 +15,7 @@ const keypadLabel = (v) => KEYPAD_BUTTONS.find((b) => b.value === v)?.label || n
 const valid = (aldb) => (aldb?.records || []).filter((r) => r.is_valid !== false)
 
 // ctx: { devices: [{name, address, model, product}], aldbByName: {name: aldb},
-//        scenesByGroup: {group: sceneName} }
+//        sceneNames: {"<controller addr>|<group>": name} }
 function indexes(ctx) {
   const byName = new Map(ctx.devices.map((d) => [d.name, d]))
   const byAddr = new Map(ctx.devices.map((d) => [up(d.address), d]))
@@ -26,7 +27,7 @@ export function linkRows(name, ctx) {
   const dev = byName.get(name)
   const aldb = ctx.aldbByName?.[name]
   if (!dev || !aldb?.loaded) return []
-  const scenes = ctx.scenesByGroup || {}
+  const scenes = ctx.sceneNames || {}
   const all = [
     ...valid(aldb).map((r) => ({ r, status: r.status || null })),
     ...(aldb.removed || []).map((r) => ({ r, status: 'removed' })),
@@ -83,7 +84,7 @@ export function linkRows(name, ctx) {
         ? (ctrl ? (partner ? keypadLabel(partner.data?.[2]) : null) : keypadLabel(r.group))
         : null,
       group: r.group,
-      scene: isHub(controllerModel) ? scenes[r.group] || null : null,
+      scene: scenes[`${ctrl ? up(dev.address) : up(r.addr)}|${r.group}`] || null,
       levelPct: lvl ? levelToPct(lvl[0]) : null,
       ramp: lvl ? rampLabel(lvl[1]) : null,
       levelOn: lvl ? (ctrl ? otherName : name) : null,
@@ -109,14 +110,16 @@ export function deviceSummary(name, ctx) {
     links: live.length,
     controls: distinct(live.filter((r) => r.controller)),
     controlledBy: distinct(live.filter((r) => !r.controller)),
-    oneSided: live.filter((r) => r.both === 'missing').length,
+    // device-to-device only: hub links are judged by the hub check (phase 6)
+    oneSided: live.filter((r) => r.both === 'missing' && !r.hub).length,
+    hubIssues: (hubCheck(ctx).find((h) => h.name === name)?.issues) || 0,
     unknown: live.filter((r) => r.both === 'unknown').length,
     duplicates: live.filter((r) => r.duplicate).length,
     pending: aldb?.pending || 0,
     incomplete: loaded && aldb.complete === false,
     noHubLink: loaded && !!dev && !isHub(dev.model) && !live.some((r) => r.hub),
   }
-  s.attention = s.oneSided > 0 || s.pending > 0 || s.incomplete || s.noHubLink
+  s.attention = s.oneSided > 0 || s.pending > 0 || s.incomplete || s.noHubLink || s.hubIssues > 0
   return s
 }
 

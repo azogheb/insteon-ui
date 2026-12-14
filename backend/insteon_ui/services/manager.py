@@ -7,6 +7,7 @@ link/unlink, discovery). Composes the smaller service modules.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import time
 from collections.abc import Callable
@@ -50,6 +51,8 @@ class InsteonManager:
         self._poll_base: int = 0    # true configured poll rate, captured on outermost entry
         self._build_devices()
         self.scenes: list[Scene] = self._load_scenes()
+        # user names for network scenes, keyed "<controller address>|<group>"
+        self.scene_names: dict[str, str] = self._load_scene_names()
         # offline working copy of every device's links + the last-read baseline
         self.working: dict[str, list[LogicalLink]] = {}
         self.baseline: dict[str, list[LogicalLink]] = {}
@@ -59,6 +62,7 @@ class InsteonManager:
         # progress bar total + ETA and acts as a "did we get everything?" hint.
         self.expected_records: dict[str, int] = {}
         self._load_worktree()
+        self._load_read_status()
         self._load_hints()
         self._load_raw_dbs()
         # SAFETY: on real hardware, block all ALDB writes until the user opts in.
@@ -211,6 +215,70 @@ class InsteonManager:
                 builder(group), lambda m: m.get_command_number() == 0x64, timeout=5.0)
         ok = reply is not None and reply.get_byte("ACK/NACK") == 0x06
         return {"ok": ok, "group": group, "mode": mode}
+
+    async def remote_link(self, name: str, group: int = 1, reply_timeout: float = 8.0,
+                          link_timeout: float = 25.0) -> dict:
+        """Try to link a device to the hub WITHOUT its set button.
+
+        The hub enters all-linking mode as controller, then the extended "enter
+        linking mode" command (0x09, cmd2 = group) asks the device to act as if its
+        set button were pressed. i2CS devices accept 0x09 only from a sender already
+        in their link database and otherwise NAK it with reason 0xFF. Reports the
+        device's reply (ack / nak + code / none) and whether the link completed
+        (0x53). Always leaves the hub out of linking mode.
+        """
+        self._guard_writable()
+        dev = self.get_device(name)
+        result: dict = {"name": name, "group": group, "hub_linking": False,
+                        "reply": None, "nak_code": None, "linked": False}
+        if self.modem is None:
+            return {**result, "error": "no modem configured"}
+        conn = self._require_conn()
+        loop = asyncio.get_event_loop()
+        reply_fut: asyncio.Future = loop.create_future()
+        done_fut: asyncio.Future = loop.create_future()
+        target = str(dev.address).upper()
+
+        def listener(m) -> None:
+            n = m.get_command_number()
+            if (n == 0x50 and not reply_fut.done()
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and m.get_byte("command1") == 0x09):
+                reply_fut.set_result(m)
+            elif n == 0x53 and not done_fut.done():
+                done_fut.set_result(m)
+
+        conn.add_listener(listener)
+        try:
+            async with self._fast_poll():
+                start = await self.start_linking(group, "controller")
+                result["hub_linking"] = bool(start.get("ok"))
+                if not result["hub_linking"]:
+                    return result
+                await conn.send(dev.enter_linking_mode_ext_msg(group))
+                try:
+                    rep = await asyncio.wait_for(reply_fut, reply_timeout)
+                except TimeoutError:
+                    rep = None
+                if rep is None:
+                    result["reply"] = "none"
+                elif rep.is_nack_of_direct():
+                    result["reply"] = "nak"
+                    result["nak_code"] = f"{rep.get_byte('command2'):02X}"
+                else:
+                    result["reply"] = "ack"
+                    try:
+                        await asyncio.wait_for(done_fut, link_timeout)
+                        result["linked"] = True
+                    except TimeoutError:
+                        pass
+        finally:
+            conn.remove_listener(listener)
+            if not result["linked"]:
+                with contextlib.suppress(Exception):
+                    await self.cancel_linking()
+        logger.info("remote link {}: {}", name, result)
+        return result
 
     async def cancel_linking(self) -> dict:
         """Take the hub/modem back out of all-linking mode."""
@@ -564,6 +632,27 @@ class InsteonManager:
         path = self._scenes_path()
         return store.load_scenes(path) if path.exists() else []
 
+    def _scene_names_path(self) -> Path:
+        p = Path(self.config.data_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p / "scene_names.yaml"
+
+    def _load_scene_names(self) -> dict[str, str]:
+        path = self._scene_names_path()
+        if not path.exists():
+            return {}
+        raw = yaml.safe_load(path.read_text()) or {}
+        return {str(k): str(v) for k, v in raw.items()}
+
+    def set_scene_name(self, key: str, name: str) -> None:
+        """Name a network scene (controller address + group); empty name clears it."""
+        name = name.strip()
+        if name:
+            self.scene_names[key] = name
+        else:
+            self.scene_names.pop(key, None)
+        self._scene_names_path().write_text(yaml.safe_dump(self.scene_names, sort_keys=True))
+
     def list_scenes(self) -> list[Scene]:
         return self.scenes
 
@@ -618,6 +707,20 @@ class InsteonManager:
             obj = {name: [link.to_dict() for link in links]
                    for name, links in getattr(self, which).items()}
             self._wt_path(which).write_text(yaml.safe_dump(obj, sort_keys=False))
+        # persisted so an incomplete/refused read stays "incomplete" across restarts
+        # (otherwise it reads back as a complete, empty link database)
+        self._read_status_path().write_text(yaml.safe_dump(self.read_status, sort_keys=True))
+
+    def _read_status_path(self) -> Path:
+        p = Path(self.config.data_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p / "aldb_read_status.yaml"
+
+    def _load_read_status(self) -> None:
+        path = self._read_status_path()
+        if path.exists():
+            raw = yaml.safe_load(path.read_text()) or {}
+            self.read_status = {str(k): bool(v) for k, v in raw.items()}
 
     def _hints_path(self) -> Path:
         p = Path(self.config.data_dir)

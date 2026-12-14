@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,6 +35,16 @@ async def set_safe_mode(request: Request, body: schemas.SafeMode) -> schemas.Act
 async def linking_start(request: Request, body: schemas.LinkingStart) -> schemas.ActionResult:
     detail = await _mgr(request).start_linking(body.group, body.mode)
     return schemas.ActionResult(ok=detail.get("ok", False), detail=detail)
+
+
+@router.post("/devices/{name}/remote-link", response_model=schemas.ActionResult)
+async def remote_link(request: Request, name: str,
+                      body: schemas.RemoteLinkRequest) -> schemas.ActionResult:
+    """Hub linking mode + extended 0x09 to the device (no set button). Safe-mode guarded."""
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    detail = await mgr.remote_link(name, body.group)
+    return schemas.ActionResult(ok=bool(detail.get("linked")), detail=detail)
 
 
 @router.post("/system/linking/cancel", response_model=schemas.ActionResult)
@@ -240,6 +251,23 @@ async def get_config(request: Request) -> dict:
 async def update_hub(request: Request, body: schemas.HubUpdate) -> schemas.ActionResult:
     hub = await _mgr(request).update_hub(**body.model_dump(exclude_none=True))
     return schemas.ActionResult(ok=True, detail=hub)
+
+
+@router.get("/scene-names")
+async def list_scene_names(request: Request) -> dict[str, str]:
+    """User names for network scenes, keyed "<controller address>|<group>"."""
+    return _mgr(request).scene_names
+
+
+@router.put("/scene-names/{key}", response_model=schemas.ActionResult)
+async def set_scene_name(
+    request: Request, key: str, body: schemas.SceneNameIn
+) -> schemas.ActionResult:
+    if not re.match(schemas.SCENE_KEY_PATTERN, key) or int(key.split("|")[1]) > 255:
+        raise HTTPException(status_code=422, detail="key must be '<AA.BB.CC>|<group 0-255>'")
+    addr, group = key.split("|")
+    _mgr(request).set_scene_name(f"{addr.upper()}|{int(group)}", body.name)
+    return schemas.ActionResult(ok=True)
 
 
 @router.get("/scenes", response_model=list[Scene])

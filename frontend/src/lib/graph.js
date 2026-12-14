@@ -200,19 +200,21 @@ export function assignOffsets(edges) {
 }
 
 // --- #9 labels ---------------------------------------------------------------------
-function controllerTag(model, handle, group, isHub, scenesByGroup) {
-  if (isHub && scenesByGroup?.[group]) return `"${scenesByGroup[group]}"`
+function controllerTag(model, handle, group, sceneName) {
+  if (sceneName) return `"${sceneName}"`
   return (isKeypad(model) && buttonOf(handle)) || `g${group}`
 }
 
 // --- #1/#4/#5/#9/#10 edges --------------------------------------------------------------
 // ctx: { selected, selectedModel, records, removed, addrToName, modelByAddr,
-//        positions, sides, scenesByGroup }. Records are named (withNames). Removed
+//        positions, sides, sceneNames }. sceneNames: {"<controller addr>|<group>": name}. Records are named (withNames). Removed
 // records are the baseline links the next sync deletes; they become ghost edges.
 // `positions` (name -> {x, y}) picks each end's facing side; without a position the
 // neighbour's column from `sides` decides.
 export function buildLinkEdges(ctx) {
-  const { selected, selectedModel, addrToName, modelByAddr, positions = new Map(), sides = new Map(), scenesByGroup = {} } = ctx
+  const { selected, selectedModel, addrToName, modelByAddr, positions = new Map(), sides = new Map(), sceneNames = {} } = ctx
+  const addrOf = Object.fromEntries(Object.entries(addrToName).map(([a, n]) => [n, a.toUpperCase()]))
+  const sceneName = (controllerName, group) => sceneNames[`${addrOf[controllerName] || controllerName}|${group}`]
   const selKp = isKeypad(selectedModel)
   const selIsHub = isHubModel(selectedModel)
   const all = [...(ctx.records || []), ...(ctx.removed || []).map((r) => ({ ...r, status: 'removed' }))]
@@ -266,13 +268,12 @@ export function buildLinkEdges(ctx) {
     const respName = b.target
     const ctrlModel = b.ctrl ? selectedModel : b.linkedModel
     const respModel = b.ctrl ? b.linkedModel : selectedModel
-    const ctrlIsHub = isHubModel(ctrlModel)
     const tags = [...new Set(b.records.map((r) =>
-      controllerTag(ctrlModel, b.sourceHandle, r.group, ctrlIsHub, scenesByGroup)))]
+      controllerTag(ctrlModel, b.sourceHandle, r.group, sceneName(ctrlName, r.group))))]
     const count = b.records.length
     // idle label only when it adds information: the button name is already printed
     // on the node row the link attaches to (phase 4)
-    const scenes = ctrlIsHub ? [...new Set(b.records.map((r) => scenesByGroup?.[r.group]).filter(Boolean))] : []
+    const scenes = [...new Set(b.records.map((r) => sceneName(ctrlName, r.group)).filter(Boolean))]
     const short = [
       b.status === 'removed' ? 'removed' : b.status === 'added' ? 'new' : b.status === 'modified' ? 'edited' : '',
       scenes.length ? scenes.map((n) => `"${n}"`).join(', ') : '',

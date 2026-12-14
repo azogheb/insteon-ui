@@ -172,3 +172,14 @@ class HubUpdate(BaseModel):
 class ActionResult(BaseModel):
     ok: bool
     detail: dict = Field(default_factory=dict)
+
+
+SCENE_KEY_PATTERN = r"^[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\|[0-9]{1,3}$"
+
+
+class SceneNameIn(BaseModel):
+    name: str = Field(default="", max_length=80)
+
+
+class RemoteLinkRequest(BaseModel):
+    group: int = Field(default=1, ge=0, le=255)

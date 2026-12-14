@@ -24,12 +24,27 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /editing\.spec\.js/,
+      testIgnore: /(editing|scenes-edit|hub-edit)\.spec\.js/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 } },
     },
+    // the sim-backend specs share ONE backend: run them one file after another
+    // (files in a project otherwise run in parallel workers and would clobber
+    // each other's working copy), each file serial inside
     {
       name: 'sim-backend',
       testMatch: /editing\.spec\.js/,
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 }, baseURL: `http://127.0.0.1:${SIM_PORT}` },
+    },
+    {
+      name: 'sim-backend-scenes',
+      testMatch: /scenes-edit\.spec\.js/,
+      dependencies: ['sim-backend'],
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 }, baseURL: `http://127.0.0.1:${SIM_PORT}` },
+    },
+    {
+      name: 'sim-backend-hub',
+      testMatch: /hub-edit\.spec\.js/,
+      dependencies: ['sim-backend-scenes'],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 }, baseURL: `http://127.0.0.1:${SIM_PORT}` },
     },
   ],

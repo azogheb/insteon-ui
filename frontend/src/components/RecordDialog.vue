@@ -96,7 +96,8 @@ const props = defineProps({
   initial: { type: Object, default: null },
   // (key) => partner info from partnerOf(); used for the checkbox wording
   partnerFor: { type: Function, default: () => null },
-  scenesByGroup: { type: Object, default: () => ({}) },
+  // "<controller addr>|<group>" -> scene name
+  sceneNames: { type: Object, default: () => ({}) },
   // async ({ record, original, partner }) => void; throw to show the error inline
   onSave: { type: Function, required: true },
 })
@@ -131,7 +132,9 @@ const groupHint = computed(() => {
   const ctrlModel = form.is_controller ? deviceModel.value : otherDevice.value?.model
   const btn = isKeypad(ctrlModel) && KEYPAD_BUTTONS.find((b) => b.value === form.group)
   if (btn) parts.push(`button ${btn.label} on ${form.is_controller ? props.device : otherDevice.value.name}`)
-  if (props.scenesByGroup[form.group]) parts.push(`scene “${props.scenesByGroup[form.group]}”`)
+  const myAddr = props.devices.find((d) => d.name === props.device)?.address?.toUpperCase()
+  const scene = props.sceneNames[`${form.is_controller ? myAddr : address.value}|${form.group}`]
+  if (scene) parts.push(`scene “${scene}”`)
   return parts.join(' · ')
 })
 

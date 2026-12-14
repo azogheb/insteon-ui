@@ -30,7 +30,7 @@ const aldbByName = {
   kp2: { loaded: true, records: [rec('11.11.11', 3, true, [0, 0, 3])] },
   HUB: { loaded: true, records: [rec('11.11.11', 1, false, [0, 0, 1])] },
 }
-const ctx = { devices, aldbByName, scenesByGroup: { 7: 'movie' } }
+const ctx = { devices, aldbByName, sceneNames: { '4C.07.49|7': 'movie' } }
 const rows = linkRows('kp', ctx)
 const byOther = (name, ctrl = true) => rows.find((r) => r.other === name && r.controller === ctrl && r.status !== 'removed')
 
@@ -73,6 +73,9 @@ describe('linkRows', () => {
   it('labels hub-controlled groups with scene names', () => {
     const r = linkRows('lamp', { ...ctx, aldbByName: { ...aldbByName, lamp: { loaded: true, records: [rec('4C.07.49', 7, false)] } } })
     expect(r[0].scene).toBe('movie')
+    const named = linkRows('kp', { ...ctx, sceneNames: { '11.11.11|4': 'Evening', '44.44.44|3': 'Reading' } })
+    expect(named.find((x) => x.other === 'lamp' && x.controller).scene).toBe('Evening') // kp is the controller
+    expect(named.find((x) => x.other === 'kp2').scene).toBe('Reading') // kp2 controls kp
     expect(byOther('lamp').scene).toBeNull()
   })
   it('returns nothing for unknown or unloaded devices', () => {
@@ -92,19 +95,33 @@ describe('duplicates', () => {
   })
 })
 
+describe('one-sided vs hub', () => {
+  it('one-sided counts device-to-device links only', () => {
+    const c = { ...ctx, aldbByName: { ...aldbByName, lamp: { loaded: true, records: [rec('4C.07.49', 1, true)] }, HUB: { loaded: true, records: [] } } }
+    expect(linkRows('lamp', c)[0].both).toBe('missing') // the table still shows it
+    expect(deviceSummary('lamp', c)).toMatchObject({ oneSided: 0, hubIssues: 2, attention: true })
+  })
+})
+
 describe('deviceSummary', () => {
   it('counts distinct partners, one-sided links and attention flags', () => {
     expect(deviceSummary('kp', ctx)).toMatchObject({
       loaded: true, links: 6, controls: 4, controlledBy: 2, oneSided: 1, unknown: 2,
       pending: 1, incomplete: false, noHubLink: false, attention: true,
     })
+    // hub: heard on Load only (A–D missing) and no group-0 control
+    expect(deviceSummary('kp', ctx).hubIssues).toBe(5)
   })
   it('flags devices without a hub link, but never the hub itself', () => {
     expect(deviceSummary('lamp', ctx)).toMatchObject({ noHubLink: true, attention: true })
     expect(deviceSummary('HUB', ctx).noHubLink).toBe(false)
   })
   it('a clean device needs no attention; unloaded is not "clean"', () => {
-    const clean = { ...ctx, aldbByName: { ...aldbByName, lamp: { loaded: true, records: [rec('4C.07.49', 1, true)] }, HUB: { loaded: true, records: [rec('22.22.22', 1, false)] } } }
+    // heard on g1 and controlled on g0 by the hub, nothing one-sided
+    const clean = { ...ctx, aldbByName: { ...aldbByName,
+      lamp: { loaded: true, records: [rec('4C.07.49', 1, true), rec('4C.07.49', 0, false)] },
+      HUB: { loaded: true, records: [rec('22.22.22', 1, false), rec('22.22.22', 0, true)] } } }
+    expect(deviceSummary('lamp', clean)).toMatchObject({ hubIssues: 0, oneSided: 0 })
     expect(deviceSummary('lamp', clean).attention).toBe(false)
     expect(deviceSummary('ghost', ctx)).toMatchObject({ loaded: false, links: 0, attention: false })
   })

@@ -359,8 +359,7 @@ function loadShowHub() {
 const showHub = ref(loadShowHub())
 watch(showHub, (v) => { try { localStorage.setItem(HUB_KEY, v ? 'show' : 'hide') } catch { /* ignore */ } })
 const hubVisible = computed(() => showHub.value || selectedIsHub.value)
-const scenesByGroup = computed(() =>
-  Object.fromEntries((Array.isArray(store.scenes) ? store.scenes : []).map((sc) => [sc.group, sc.name])))
+const sceneNames = computed(() => store.sceneNames || {})
 
 // #2 direction filter (remembered per browser; storage may be unavailable)
 const FILTER_KEY = 'insteon-graph-filter'
@@ -447,7 +446,7 @@ const baseEdges = computed(() => buildLinkEdges({
   modelByAddr: modelByAddr.value,
   positions: positions.value,
   sides: sides.value,
-  scenesByGroup: scenesByGroup.value,
+  sceneNames: sceneNames.value,
 }))
 // #6/#8 emphasis: hovered / selected edge, edges of a clicked or hovered device
 const hoveredEdge = ref(null)
@@ -756,7 +755,7 @@ watch(() => store.diagActivity.log.length, () => {
 onMounted(async () => {
   if (!store.devices.length) await store.loadDevices()
   // scene names for labels (#9) and every device's offline copy for badges (#11)
-  store.loadScenes().catch(() => {})
+  store.loadSceneNames()
   store.loadAllAldb().catch(() => {})
   if (route.query.device) { selected.value = String(route.query.device); await load() }
 })

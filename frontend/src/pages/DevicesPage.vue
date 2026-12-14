@@ -75,7 +75,7 @@
           <!-- link insights (from the offline working copy; no hardware traffic) -->
           <q-card-section class="q-pt-none q-pb-sm" data-testid="card-insights"
                           :data-controls="sum(d).controls" :data-controlled-by="sum(d).controlledBy"
-                          :data-one-sided="sum(d).oneSided">
+                          :data-one-sided="sum(d).oneSided" :data-hub-issues="sum(d).hubIssues">
             <div v-if="!sum(d).loaded" class="text-caption text-grey-6">
               <q-icon name="cloud_download" size="14px" /> links not read yet
             </div>
@@ -89,6 +89,10 @@
               <q-chip v-if="sum(d).oneSided" dense square color="amber-2" text-color="amber-10" icon="warning" clickable
                       data-testid="chip-one-sided" @click="openDetails(d, 'oneSided')">
                 {{ sum(d).oneSided }} one-sided<q-tooltip>Links missing the record on the other device — click to see them</q-tooltip>
+              </q-chip>
+              <q-chip v-if="sum(d).hubIssues" dense square clickable color="red-1" text-color="red-9" icon="router"
+                      data-testid="chip-hub" @click="$router.push({ name: 'hub' })">
+                hub: {{ sum(d).hubIssues }} issue(s)<q-tooltip>The hub doesn't fully hear or control this device — open Hub check</q-tooltip>
               </q-chip>
               <q-chip v-if="sum(d).pending" dense square color="amber-1" text-color="amber-10" icon="edit_note">
                 {{ sum(d).pending }} unsynced
@@ -112,13 +116,33 @@
 
             <!-- keypad: every button -->
             <template v-if="d.model === '2487S'">
-              <div v-for="b in KEYPAD_BUTTONS" :key="b.value" class="row items-center q-py-xs">
+              <div v-for="b in KEYPAD_BUTTONS" :key="b.value" class="row items-center no-wrap q-py-xs"
+                   data-testid="kp-button-row" :data-button="b.label">
                 <q-icon name="crop_square" size="16px" color="grey-6" class="q-mr-sm" />
-                <div class="col text-body2">{{ b.label }}</div>
-                <q-btn size="sm" dense unelevated color="positive" label="On" class="q-mr-xs" @click="buttonOn(d, b)" />
-                <q-btn size="sm" dense outline color="grey-7" label="Off" @click="buttonOff(d, b)" />
+                <div class="col text-body2 ellipsis">
+                  {{ b.label }}
+                  <template v-if="b.value !== 1">
+                    <router-link v-if="buttonScene(d, b)" class="scene-link text-caption q-ml-xs"
+                                 :to="{ name: 'scenes', query: { scene: buttonScene(d, b).key } }">{{ buttonScene(d, b).title }}</router-link>
+                    <span v-else class="text-caption text-grey-5 q-ml-xs">no scene</span>
+                  </template>
+                </div>
+                <template v-if="b.value === 1">
+                  <q-btn size="sm" dense unelevated color="positive" label="On" class="q-mr-xs" @click="on(d)" />
+                  <q-btn size="sm" dense outline color="grey-7" label="Off" @click="off(d)" />
+                </template>
+                <template v-else>
+                  <q-btn size="sm" dense unelevated color="positive" label="On" class="q-mr-xs" data-testid="kp-on"
+                         :disable="!buttonMirror(d, b)" @click="runButton(d, b, true)" />
+                  <q-btn size="sm" dense outline color="grey-7" label="Off" data-testid="kp-off"
+                         :disable="!buttonMirror(d, b)" @click="runButton(d, b, false)" />
+                  <q-tooltip v-if="!buttonMirror(d, b)" max-width="280px">
+                    The app can only start scenes the hub controls. Use “Make runnable” on the Scenes page to add a hub copy of this button's scene.
+                  </q-tooltip>
+                  <q-tooltip v-else>Runs hub group {{ buttonMirror(d, b).group }} (same members as {{ b.label }})</q-tooltip>
+                </template>
               </div>
-              <div class="text-caption text-grey-5 q-mt-xs">A–D trigger their scene group; Load switches the main load.</div>
+              <div class="text-caption text-grey-5 q-mt-xs">Load switches the keypad's own load; A–D run their scene through the hub when it has a copy.</div>
             </template>
 
             <!-- switch / dimmer -->
@@ -161,6 +185,7 @@ import { api } from '@/api'
 import { useRouter } from 'vue-router'
 import { KEYPAD_BUTTONS, levelToPct, deviceIcon } from '@/lib/insteon'
 import { deviceSummary } from '@/lib/links'
+import { deriveScenes, hubMirror } from '@/lib/scenes'
 
 const store = useInsteonStore()
 const $q = useQuasar()
@@ -185,7 +210,7 @@ const controllable = (d) => ['2477D', '2477S', '2487S'].includes(d.model)
 const router = useRouter()
 
 // link insights per device (offline working copies, loaded on mount)
-const linkCtx = computed(() => ({ devices: store.devices, aldbByName: store.aldbCache, scenesByGroup: {} }))
+const linkCtx = computed(() => ({ devices: store.devices, aldbByName: store.aldbCache, sceneNames: store.sceneNames || {} }))
 const summaries = computed(() => Object.fromEntries(store.devices.map((d) => [d.name, deviceSummary(d.name, linkCtx.value)])))
 const sum = (d) => summaries.value[d.name] || { loaded: false }
 const search = ref('')
@@ -234,15 +259,18 @@ async function on(d) { await store.deviceOn(d.name); states[d.name] = true; leve
 async function off(d) { await store.deviceOff(d.name); states[d.name] = false; levels[d.name] = 0; $q.notify({ message: `${d.name} off`, timeout: 700 }) }
 async function setLevel(d, pct) { levels[d.name] = pct; states[d.name] = pct > 0; await store.deviceOn(d.name, Math.round((pct / 100) * 255)) }
 
-async function buttonOn(d, b) {
-  if (b.value === 1) return on(d)
-  await api.sceneOn(b.value)
-  $q.notify({ type: 'positive', message: `${d.name} · ${b.label} scene on`, timeout: 700 })
-}
-async function buttonOff(d, b) {
-  if (b.value === 1) return off(d)
-  await api.sceneOff(b.value)
-  $q.notify({ message: `${d.name} · ${b.label} scene off`, timeout: 700 })
+// keypad buttons A–D: their scene is (keypad address, button group). The app can
+// only start it through a hub scene with the same members (its "mirror").
+// (Before v0.4.0 these called scene_on(button) = an unrelated HUB group.)
+const scenes = computed(() => deriveScenes(linkCtx.value))
+const buttonScene = (d, b) => scenes.value.find((s) => s.controllerAddr === d.address.toUpperCase() && s.group === b.value) || null
+const buttonMirror = (d, b) => { const s = buttonScene(d, b); return s ? hubMirror(s, scenes.value) : null }
+async function runButton(d, b, turnOn) {
+  const m = buttonMirror(d, b)
+  if (!m) return
+  if (turnOn) await store.sceneOn(m.group)
+  else await store.sceneOff(m.group)
+  $q.notify({ type: turnOn ? 'positive' : undefined, message: `${d.name} · ${b.label} scene ${turnOn ? 'on' : 'off'} (hub group ${m.group})`, timeout: 900 })
 }
 
 async function addDevice() {
@@ -292,6 +320,12 @@ onMounted(async () => {
   // /devices), so make sure it's there before loading every working copy
   if (!store.devices.length) await store.loadDevices().catch(() => {})
   store.loadAllAldb().catch(() => {})
+  store.loadSceneNames()
   refreshAll()
 })
 </script>
+
+<style scoped>
+.scene-link { color: #4f46e5; text-decoration: none; }
+.scene-link:hover { text-decoration: underline; }
+</style>

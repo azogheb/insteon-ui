@@ -345,9 +345,9 @@ test('A12 idle labels only add information; hover shows the full sentence', asyn
   expect(hubIdle.some((l) => /×\d+/.test(l))).toBe(true)
   for (const l of hubIdle) expect(l, `label "${l}"`).toMatch(INFORMATIVE)
 
-  // scene names: a scene on hub group 0 labels the hub's g0 links
+  // scene names: naming hub group 0 labels the hub's g0 links
   await page.unrouteAll({ behavior: 'ignoreErrors' })
-  await mockApi(page, { scenes: [{ name: 'evening', group: 0, members: [] }] })
+  await mockApi(page, { sceneNames: { '4C.07.49|0': 'evening' } })
   await openDevice(page, 'HUB', null)
   expect((await idle()).some((l) => l.includes('"evening"'))).toBe(true)
 })
