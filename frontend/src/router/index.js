@@ -8,6 +8,7 @@ const routes = [
     children: [
       { path: '', redirect: '/devices' },
       { path: 'devices', name: 'devices', component: () => import('@/pages/DevicesPage.vue') },
+      { path: 'devices/:name', name: 'device', component: () => import('@/pages/DeviceDetailPage.vue') },
       { path: 'links', name: 'links', component: () => import('@/pages/LinkGraphPage.vue') },
       { path: 'scenes', name: 'scenes', component: () => import('@/pages/ScenesPage.vue') },
       { path: 'events', name: 'events', component: () => import('@/pages/EventLogPage.vue') },

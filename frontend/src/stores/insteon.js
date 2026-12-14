@@ -123,6 +123,10 @@ export const useInsteonStore = defineStore('insteon', {
     async setLinkLevel(body) {
       const r = await api.aldbLevel(body); await this.refreshDiff(); return r
     },
+    // record-level offline edit (details page): add / change / move one record
+    async upsertRecord(body) {
+      const r = await api.aldbUpsertRecord(body); await this.refreshDiff(); return r
+    },
     async removeLinkRecord(body) {
       const r = await api.aldbRemoveRecord(body); await this.refreshDiff(); return r
     },

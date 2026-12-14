@@ -64,14 +64,28 @@ def annotate(
     links missing from the working copy as records with ``status="removed"`` (they
     will be deleted from the device on the next write).
     """
-    bmap = {link.key(): link for link in baseline}
+    # Match on key AND data, consuming baseline entries: a device can hold
+    # duplicate records with the same key (e.g. two responder records for the hub
+    # on group 0 with different data), so indexing the baseline by key alone made
+    # an unchanged duplicate look "modified".
+    unmatched = [(link.key(), list(link.data)) for link in baseline]
+    bkeys = {link.key() for link in baseline}
     wkeys = {link.key() for link in working}
     records = []
     for link, rec in zip(working, to_records(working), strict=True):
-        bl = bmap.get(link.key())
-        rec["status"] = "added" if bl is None else ("modified" if bl.data != link.data else None)
+        exact = (link.key(), list(link.data))
+        if exact in unmatched:
+            unmatched.remove(exact)
+            rec["status"] = None
+        else:
+            rec["status"] = "modified" if link.key() in bkeys else "added"
         records.append(rec)
-    gone = [bl for k, bl in bmap.items() if k not in wkeys]
+    seen: set = set()
+    gone = []
+    for bl in baseline:
+        if bl.key() not in wkeys and bl.key() not in seen:
+            seen.add(bl.key())
+            gone.append(bl)
     removed = [{**rec, "status": "removed"} for rec in to_records(gone)]
     return records, removed
 

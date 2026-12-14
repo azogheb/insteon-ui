@@ -73,6 +73,7 @@ export const api = {
   aldbDiff: () => http.get('/aldb/diff').then((r) => r.data),
   aldbDevice: (name) => http.get(`/aldb/device/${encodeURIComponent(name)}`).then((r) => r.data),
   aldbLink: (body) => http.post('/aldb/link', body).then((r) => r.data),
+  aldbUpsertRecord: (body) => http.put('/aldb/record', body).then((r) => r.data),
   aldbRemoveRecord: (body) => http.request({ method: 'DELETE', url: '/aldb/record', data: body }).then((r) => r.data),
   aldbRemoveDevice: (body) => http.request({ method: 'DELETE', url: '/aldb/device', data: body }).then((r) => r.data),
   aldbLevel: (body) => http.patch('/aldb/level', body).then((r) => r.data),

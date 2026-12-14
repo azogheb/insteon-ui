@@ -3,6 +3,8 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { quasar, transformAssetUrls } from '@quasar/vite-plugin'
 
+const API = process.env.INSTEON_API || 'http://localhost:8000'
+
 export default defineConfig({
   plugins: [
     vue({ template: { transformAssetUrls } }),
@@ -15,9 +17,11 @@ export default defineConfig({
   test: { include: ['test/**/*.test.js'] },
   server: {
     port: 9000,
+    // INSTEON_API lets the sim-backend acceptance tests point a preview at a
+    // throwaway backend instead of the live one (preview reuses server.proxy)
     proxy: {
-      '/api': 'http://localhost:8000',
-      '/ws': { target: 'ws://localhost:8000', ws: true },
+      '/api': API,
+      '/ws': { target: API.replace(/^http/, 'ws'), ws: true },
     },
   },
 })
