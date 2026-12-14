@@ -80,3 +80,20 @@ export function describeRecord(rec) {
   if (rec.data[2] && rec.data[2] !== 1) parts.push(`(${buttonLabel(rec.data[2])})`)
   return parts.join(' ')
 }
+
+// Icon per device: product first (more specific), then functional model.
+const DEVICE_ICONS = {
+  '2442-222': 'tune',
+  '2474D': 'cable',
+  '2456D3': 'emoji_objects',
+  '2334-232': 'dialpad',
+  '2487S': 'dialpad',
+  '2477S': 'toggle_on',
+  '2477D': 'lightbulb',
+  '2413U': 'router',
+  '2448A7': 'router',
+  modem: 'router',
+}
+export function deviceIcon(product, model) {
+  return DEVICE_ICONS[product] || DEVICE_ICONS[model] || 'device_hub'
+}

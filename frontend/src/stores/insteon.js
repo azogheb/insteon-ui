@@ -35,6 +35,10 @@ export const useInsteonStore = defineStore('insteon', {
       this.aldbCache[name] = data
       return data
     },
+    // every device's offline working copy (no hardware traffic)
+    async loadAllAldb() {
+      await Promise.all(this.devices.map((d) => this.readAldb(d.name).catch(() => null)))
+    },
     async readAll() {
       const r = await api.aldbRead()
       await this.refreshDiff()

@@ -73,6 +73,59 @@ body {
     #f8fafc;
 }
 
+/* link-graph direction filter, floating over the canvas */
+.graph-filter {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+
+.graph-filter__hub {
+  background: #fff;
+  padding: 0 10px 0 6px;
+  height: 28px;
+  font-size: 12px;
+  color: #475569;
+  border-left: 1px solid #e2e8f0;
+}
+.graph-filter { background: #fff; }
+
+/* legend (#11) */
+.graph-legend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  color: #334155;
+  padding: 6px 10px;
+  max-width: 260px;
+}
+.graph-legend__head {
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.graph-legend--open .graph-legend__head { margin-bottom: 4px; }
+.graph-legend__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 20px;
+}
+.graph-wrap .vue-flow__node { transition: opacity 0.15s; }
+
 /* draggable palette rows */
 .palette-item {
   cursor: grab;

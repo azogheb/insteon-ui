@@ -11,6 +11,8 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // unit tests only; e2e/ is Playwright's (npm run test:e2e)
+  test: { include: ['test/**/*.test.js'] },
   server: {
     port: 9000,
     proxy: {

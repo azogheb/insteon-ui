@@ -1,0 +1,1135 @@
+{
+ "devices": [
+  {
+   "name": "Bathroom Mirror",
+   "address": "42.D7.12",
+   "model": "2477D",
+   "product": "2477D",
+   "description": "SwitchLinc Dimmer (Dual-Band)"
+  },
+  {
+   "name": "Unknown 2",
+   "address": "21.05.19",
+   "model": "2477D",
+   "product": "2477D",
+   "description": "SwitchLinc Dimmer (Dual-Band)"
+  },
+  {
+   "name": "Hall Keypad",
+   "address": "33.D8.A7",
+   "model": "2487S",
+   "product": "2334-232",
+   "description": "KeypadLinc Dimmer 6-button"
+  },
+  {
+   "name": "Garage",
+   "address": "34.08.47",
+   "model": "2477S",
+   "product": "2477S",
+   "description": "SwitchLinc Relay (Dual-Band)"
+  },
+  {
+   "name": "China Cabinet",
+   "address": "35.48.43",
+   "model": "2477D",
+   "product": "2456D3",
+   "description": "LampLinc Dimmer"
+  },
+  {
+   "name": "Kitchen Keypad",
+   "address": "3C.46.A3",
+   "model": "2487S",
+   "product": "2334-232",
+   "description": "KeypadLinc Dimmer 6-button"
+  },
+  {
+   "name": "Bedrooms Hall",
+   "address": "44.DE.D1",
+   "model": "2477D",
+   "product": "2474D",
+   "description": "In-LineLinc Dimmer"
+  },
+  {
+   "name": "Master Bedroom",
+   "address": "44.E5.F0",
+   "model": "2477D",
+   "product": "2477D",
+   "description": "SwitchLinc Dimmer (Dual-Band)"
+  },
+  {
+   "name": "Bathroom Light",
+   "address": "48.C5.0D",
+   "model": "2477D",
+   "product": "2477D",
+   "description": "SwitchLinc Dimmer (Dual-Band)"
+  },
+  {
+   "name": "Kitchen Counter",
+   "address": "70.AD.20",
+   "model": "2477D",
+   "product": "2442-222",
+   "description": "Micro Dimmer"
+  },
+  {
+   "name": "Kitchen Sink",
+   "address": "70.AD.55",
+   "model": "2477D",
+   "product": "2442-222",
+   "description": "Micro Dimmer"
+  },
+  {
+   "name": "Dining Table",
+   "address": "70.AD.8B",
+   "model": "2477D",
+   "product": "2442-222",
+   "description": "Micro Dimmer"
+  },
+  {
+   "name": "HUB",
+   "address": "4C.07.49",
+   "model": "2413U",
+   "product": null,
+   "description": null
+  }
+ ],
+ "aldb": {
+  "Bathroom Mirror": {
+   "device": "Bathroom Mirror",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "Unknown 2": {
+   "device": "Unknown 2",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": []
+  },
+  "Hall Keypad": {
+   "device": "Hall Keypad",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 1,
+     "data": [
+      0,
+      27,
+      4
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.DE.D1",
+     "type": 226,
+     "group": 3,
+     "data": [
+      0,
+      0,
+      3
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      28,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      31,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      31,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.DE.D1",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      28,
+      3
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "Garage": {
+   "device": "Garage",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      51,
+      165
+     ],
+     "is_controller": true,
+     "is_valid": true
+    }
+   ]
+  },
+  "China Cabinet": {
+   "device": "China Cabinet",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": []
+  },
+  "Kitchen Keypad": {
+   "device": "Kitchen Keypad",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "70.AD.20",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      28,
+      3
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.20",
+     "type": 226,
+     "group": 3,
+     "data": [
+      3,
+      31,
+      3
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      255,
+      28,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "35.48.43",
+     "type": 226,
+     "group": 6,
+     "data": [
+      3,
+      31,
+      6
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      27,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      31,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.55",
+     "type": 226,
+     "group": 4,
+     "data": [
+      3,
+      31,
+      4
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.8B",
+     "type": 226,
+     "group": 5,
+     "data": [
+      3,
+      31,
+      5
+     ],
+     "is_controller": true,
+     "is_valid": true
+    }
+   ]
+  },
+  "Bedrooms Hall": {
+   "device": "Bedrooms Hall",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 162,
+     "group": 3,
+     "data": [
+      128,
+      28,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      31,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      51,
+      165
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 4,
+     "data": [
+      255,
+      31,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 1,
+     "data": [
+      0,
+      25,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "Master Bedroom": {
+   "device": "Master Bedroom",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      27,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "35.48.43",
+     "type": 226,
+     "group": 6,
+     "data": [
+      3,
+      31,
+      6
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      27,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      31,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.55",
+     "type": 226,
+     "group": 4,
+     "data": [
+      3,
+      31,
+      4
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.8B",
+     "type": 226,
+     "group": 5,
+     "data": [
+      3,
+      31,
+      5
+     ],
+     "is_controller": true,
+     "is_valid": true
+    }
+   ]
+  },
+  "Bathroom Light": {
+   "device": "Bathroom Light",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      27,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    }
+   ]
+  },
+  "Kitchen Counter": {
+   "device": "Kitchen Counter",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 226,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 3,
+     "data": [
+      255,
+      27,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "Kitchen Sink": {
+   "device": "Kitchen Sink",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 4,
+     "data": [
+      255,
+      27,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      27,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 3,
+     "data": [
+      255,
+      27,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "Dining Table": {
+   "device": "Dining Table",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "4C.07.49",
+     "type": 162,
+     "group": 0,
+     "data": [
+      0,
+      28,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 5,
+     "data": [
+      255,
+      26,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    }
+   ]
+  },
+  "HUB": {
+   "device": "HUB",
+   "loaded": true,
+   "complete": true,
+   "pending": 0,
+   "records": [
+    {
+     "offset": 0,
+     "addr": "42.D7.12",
+     "type": 162,
+     "group": 1,
+     "data": [
+      255,
+      28,
+      1
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "42.D7.12",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      32,
+      69
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "42.D7.12",
+     "type": 226,
+     "group": 1,
+     "data": [
+      1,
+      32,
+      69
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "33.D8.A7",
+     "type": 226,
+     "group": 1,
+     "data": [
+      1,
+      66,
+      67
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "48.C5.0D",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      32,
+      69
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.DE.D1",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      36,
+      66
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.DE.D1",
+     "type": 226,
+     "group": 4,
+     "data": [
+      3,
+      0,
+      4
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.DE.D1",
+     "type": 226,
+     "group": 1,
+     "data": [
+      3,
+      0,
+      1
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "44.E5.F0",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      32,
+      69
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "34.08.47",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      42,
+      67
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 0,
+     "data": [
+      1,
+      66,
+      69
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 3,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 4,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 5,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 162,
+     "group": 6,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 226,
+     "group": 2,
+     "data": [
+      3,
+      0,
+      2
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 226,
+     "group": 19,
+     "data": [
+      3,
+      0,
+      19
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "3C.46.A3",
+     "type": 226,
+     "group": 1,
+     "data": [
+      1,
+      66,
+      69
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "35.48.43",
+     "type": 226,
+     "group": 19,
+     "data": [
+      3,
+      0,
+      19
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "35.48.43",
+     "type": 162,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "35.48.43",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      14,
+      67
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.20",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      53,
+      73
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "21.05.19",
+     "type": 162,
+     "group": 1,
+     "data": [
+      0,
+      0,
+      0
+     ],
+     "is_controller": false,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "21.05.19",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      31,
+      65
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.55",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      53,
+      73
+     ],
+     "is_controller": true,
+     "is_valid": true
+    },
+    {
+     "offset": 0,
+     "addr": "70.AD.8B",
+     "type": 226,
+     "group": 0,
+     "data": [
+      1,
+      53,
+      73
+     ],
+     "is_controller": true,
+     "is_valid": true
+    }
+   ]
+  }
+ }
+}

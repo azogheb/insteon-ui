@@ -869,11 +869,13 @@ class InsteonManager:
         return {"name": name, "written": written, "expected": len(slots), "failed": failed}
 
     def working_records(self, name: str) -> dict:
-        links = self.working.get(name, [])
+        records, removed = worktree.annotate(self.working.get(name, []),
+                                             self.baseline.get(name, []))
         return {"device": name, "loaded": name in self.working,
                 "complete": self.read_status.get(name, True),
                 "pending": self.device_pending(name),
-                "records": worktree.to_records(links)}
+                "records": records,
+                "removed": removed}
 
     def _name_for_addr(self, addr: str) -> str | None:
         for n, d in self.devices.items():
