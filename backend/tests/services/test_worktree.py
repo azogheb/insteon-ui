@@ -17,6 +17,27 @@ def test_diff_add_remove_modify():
     assert not any(o["action"] == "remove" for o in ops)
 
 
+def test_annotate_tags_status_and_lists_removed():
+    base = [LogicalLink("11.22.33", 1, True, [0, 0, 1]),      # unchanged
+            LogicalLink("44.55.66", 2, False, [255, 28, 1]),  # modified below
+            LogicalLink("AA.BB.CC", 4, False, [255, 28, 1])]  # removed below
+    work = [LogicalLink("11.22.33", 1, True, [0, 0, 1]),
+            LogicalLink("44.55.66", 2, False, [128, 28, 1]),
+            LogicalLink("77.88.99", 3, False, [255, 28, 1])]  # added
+    records, removed = worktree.annotate(work, base)
+    assert [(r["addr"], r["status"]) for r in records] == [
+        ("11.22.33", None), ("44.55.66", "modified"), ("77.88.99", "added")]
+    assert [(r["addr"], r["group"], r["status"]) for r in removed] == [("AA.BB.CC", 4, "removed")]
+    assert removed[0]["is_controller"] is False and removed[0]["data"] == [255, 28, 1]
+
+
+def test_annotate_clean_copy_has_no_status():
+    links = [LogicalLink("11.22.33", 1, True, [0, 0, 1])]
+    records, removed = worktree.annotate(links, list(links))
+    assert records[0]["status"] is None
+    assert removed == []
+
+
 def test_to_records_roundtrip():
     links = [LogicalLink("11.22.33", 1, True, [0, 0, 1])]
     recs = worktree.to_records(links)
@@ -37,7 +58,10 @@ async def test_offline_read_edit_diff_write(config, sim):
         d = mgr.diff()
         assert any(e["device"] == "lamp" and e["action"] == "add" for e in d)
         assert any(e["device"] == "modem" and e["action"] == "add" for e in d)
-        recs = mgr.working_records("lamp")["records"]
+        wr = mgr.working_records("lamp")
+        assert any(r["status"] == "added" for r in wr["records"])
+        assert wr["removed"] == []
+        recs = wr["records"]
         assert any(r["is_controller"] for r in recs)
 
         # push to hardware; diff clears and the modem really got the record

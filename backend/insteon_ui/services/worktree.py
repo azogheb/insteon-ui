@@ -54,6 +54,28 @@ def to_records(links: list[LogicalLink]) -> list[dict]:
     return out
 
 
+def annotate(
+    working: list[LogicalLink], baseline: list[LogicalLink]
+) -> tuple[list[dict], list[dict]]:
+    """Records for the graph, tagged with their un-written status.
+
+    Returns ``(records, removed)``: every working link as a record with
+    ``status`` = ``"added"`` / ``"modified"`` / ``None`` (unchanged), and the baseline
+    links missing from the working copy as records with ``status="removed"`` (they
+    will be deleted from the device on the next write).
+    """
+    bmap = {link.key(): link for link in baseline}
+    wkeys = {link.key() for link in working}
+    records = []
+    for link, rec in zip(working, to_records(working), strict=True):
+        bl = bmap.get(link.key())
+        rec["status"] = "added" if bl is None else ("modified" if bl.data != link.data else None)
+        records.append(rec)
+    gone = [bl for k, bl in bmap.items() if k not in wkeys]
+    removed = [{**rec, "status": "removed"} for rec in to_records(gone)]
+    return records, removed
+
+
 def diff(working: list[LogicalLink], baseline: list[LogicalLink]) -> list[dict]:
     """Return add/remove/modify ops turning ``baseline`` into ``working``."""
     wmap = {link.key(): link for link in working}

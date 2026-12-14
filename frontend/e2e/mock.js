@@ -1,0 +1,38 @@
+// In-browser API mock for acceptance tests. Answers every /api request from the
+// real-house fixture (snapshot of devices + ALDB working copies) and swallows the
+// /ws socket. Nothing may reach the real backend: vite preview would otherwise
+// proxy /api to localhost:8000, which talks to the real hub.
+import fs from 'node:fs'
+
+export const house = JSON.parse(fs.readFileSync(new URL('./fixtures/house.json', import.meta.url), 'utf8'))
+
+export const validRecords = (name) => (house.aldb[name]?.records || []).filter((r) => r.is_valid)
+
+const nameByAddr = Object.fromEntries(house.devices.map((d) => [d.address.toUpperCase(), d.name]))
+export const linkedName = (r) => nameByAddr[r.addr.toUpperCase()] || r.addr
+
+// `overrides.aldb[name]` replaces a device's working copy (e.g. to add pending
+// changes); `overrides.scenes` sets the scene list.
+export async function mockApi(page, overrides = {}) {
+  const aldb = { ...house.aldb, ...(overrides.aldb || {}) }
+  await page.routeWebSocket(/\/ws$/, () => { /* accept and stay silent */ })
+  await page.route('**/api/**', async (route) => {
+    const req = route.request()
+    const path = decodeURIComponent(new URL(req.url()).pathname.replace(/^\/api/, ''))
+    if (req.method() !== 'GET') {
+      return route.fulfill({ status: 403, json: { detail: 'acceptance tests are read-only' } })
+    }
+    if (path === '/system/status') {
+      return route.fulfill({ json: { connected: true, hub_kind: 'sim', devices: house.devices.length, read_only: true } })
+    }
+    if (path === '/devices') return route.fulfill({ json: house.devices })
+    if (path === '/aldb/diff') return route.fulfill({ json: [] })
+    if (path === '/scenes') return route.fulfill({ json: overrides.scenes || [] })
+    const m = path.match(/^\/aldb\/device\/(.+)$/)
+    if (m) {
+      return route.fulfill({ json: aldb[m[1]] || { device: m[1], loaded: false, records: [] } })
+    }
+    if (path.endsWith('/keybeep')) return route.fulfill({ json: { on: null } })
+    return route.fulfill({ json: {} })
+  })
+}

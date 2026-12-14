@@ -6,7 +6,9 @@
         <div class="text-caption text-grey-7">Configuring</div>
         <q-select v-model="selected" :options="deviceNames" dense outlined class="q-mt-xs" @update:model-value="load" />
         <div v-if="aldb && aldb.loaded" class="row items-center q-mt-xs">
-          <div class="text-caption text-grey-7">{{ records.length }} links</div>
+          <div class="text-caption text-grey-7" data-testid="link-count">
+            {{ filterMode === 'all' ? `${records.length} links` : `${visibleRecords.length} of ${records.length} links` }}
+          </div>
           <q-badge v-if="aldb.complete === false" color="orange" class="q-ml-xs">incomplete</q-badge>
           <q-space />
           <q-btn flat dense size="sm" icon="cloud_sync" :loading="rereading" @click="reread">
@@ -43,7 +45,7 @@
       <q-list dense class="q-pa-sm">
         <q-item v-for="d in palette" :key="d.name" class="palette-item" draggable="true"
                 @dragstart="onDragStart($event, d)" @click="stage(d.name)">
-          <q-item-section avatar><q-icon :name="iconFor(d.model)" color="primary" size="20px" /></q-item-section>
+          <q-item-section avatar><q-icon :name="iconFor(d)" color="primary" size="20px" /></q-item-section>
           <q-item-section>
             <q-item-label>{{ d.name }}</q-item-label>
             <q-item-label caption class="mono">{{ d.address }}</q-item-label>
@@ -56,13 +58,40 @@
     <!-- graph -->
     <div class="col graph-wrap relative-position" @drop="onDrop" @dragover.prevent @dragenter.prevent>
       <q-inner-loading :showing="loading" color="primary" label="Reading link database…" label-class="text-primary" />
-      <VueFlow v-if="selected" :key="graphKey" :nodes="nodes" :edges="edges" :default-viewport="{ zoom: 0.85 }"
+      <div v-if="selected && aldb && aldb.loaded" class="graph-filter row items-center no-wrap">
+        <q-btn-toggle v-model="filterMode" :options="filterOptions" dense no-caps unelevated
+                      toggle-color="primary" color="white" text-color="grey-8" size="sm" />
+        <q-toggle v-if="!selectedIsHub" v-model="showHub" dense size="sm" color="primary"
+                  label="Hub links" class="graph-filter__hub" />
+      </div>
+      <!-- hidden unused dots + #8 hover fading (CSS, so nodes aren't re-synced) -->
+      <component :is="'style'" v-if="dimCss">{{ dimCss }}</component>
+      <VueFlow v-if="selected" :key="graphKey" :nodes="nodes" :edges="edges" :edge-types="edgeTypes"
+               :default-viewport="{ zoom: 0.85 }" connection-mode="loose"
                fit-view-on-init @connect="onConnect" @edge-click="onEdgeClick" @node-drag-stop="onNodeDragStop"
-               @node-click="onNodeClick" @pane-click="clearSel">
+               @node-click="onNodeClick" @pane-click="clearSel" @node-drag="onNodeDrag"
+               @edge-mouse-enter="onEdgeEnter" @edge-mouse-leave="onEdgeLeave"
+               @node-mouse-enter="onNodeEnter" @node-mouse-leave="onNodeLeave">
         <template #node-device="np"><DeviceNode :data="np.data" /></template>
         <Background pattern-color="#cbd5e1" :gap="18" />
         <Controls />
       </VueFlow>
+      <!-- #11 legend -->
+      <div v-if="selected && aldb && aldb.loaded" class="graph-legend" :class="{ 'graph-legend--open': legendOpen }">
+        <div class="graph-legend__head" @click="legendOpen = !legendOpen">
+          <q-icon name="info" size="14px" class="q-mr-xs" />Legend
+          <q-icon :name="legendOpen ? 'expand_more' : 'expand_less'" size="14px" class="q-ml-xs" />
+        </div>
+        <template v-if="legendOpen">
+          <div class="graph-legend__row"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="#6366f1" stroke-width="2" /></svg>{{ selected }} controls</div>
+          <div class="graph-legend__row"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="#14b8a6" stroke-width="2" /></svg>controls {{ selected }}</div>
+          <div class="graph-legend__row"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 4" /></svg>hub link</div>
+          <div class="graph-legend__row"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="#6366f1" stroke-width="2" stroke-dasharray="6 4" /></svg>unsynced change</div>
+          <div class="graph-legend__row"><svg width="34" height="10"><line x1="0" y1="5" x2="34" y2="5" stroke="#ef4444" stroke-width="2" stroke-dasharray="3 5" opacity="0.6" /></svg>removed on next sync</div>
+          <div class="graph-legend__row"><q-icon name="link_off" size="14px" color="amber-8" class="q-mr-sm" />no hub link</div>
+          <div class="graph-legend__row text-grey-6">×N = repeated links · hover to focus</div>
+        </template>
+      </div>
       <div v-else class="flex flex-center text-grey-6 column" style="height: 100%">
         <q-icon name="hub" size="64px" class="q-mb-md" />
         <div>Pick a device to see what it's linked to</div>
@@ -107,17 +136,33 @@
                  :loading="busy" @click="removeDeviceLinks" />
         </template>
 
-        <template v-else>
+        <template v-else-if="selLink">
           <div class="row items-center q-mb-sm">
-            <q-icon :name="sel.edge.data.controller ? 'call_made' : 'call_received'"
-                    :color="sel.edge.data.controller ? 'primary' : 'teal'" size="22px" class="q-mr-sm" />
-            <div class="text-h6 text-weight-bold">{{ sel.edge.data.controller ? 'Controller link' : 'Responder link' }}</div>
+            <q-icon :name="selLink.controller ? 'call_made' : 'call_received'"
+                    :color="selLink.controller ? 'primary' : 'teal'" size="22px" class="q-mr-sm" />
+            <div class="text-h6 text-weight-bold">{{ selLink.controller ? 'Controller link' : 'Responder link' }}</div>
           </div>
-          <div class="text-body2 q-mb-sm">{{ sel.edge.data.summary }}</div>
-          <q-chip dense square color="grey-3" text-color="grey-8" :label="`scene / group ${sel.edge.data.group}`" />
+          <div class="text-body2 q-mb-sm">{{ selLink.labelFull }}</div>
+          <!-- #4 a bundled edge carries several records: pick the one to inspect/edit -->
+          <div v-if="selLink.count > 1" class="q-mb-sm" data-testid="record-picker">
+            <div class="text-caption text-grey-7 q-mb-xs">{{ selLink.count }} records on this line</div>
+            <q-btn-toggle v-model="sel.recIdx" dense no-caps unelevated spread size="sm"
+                          toggle-color="primary" color="grey-2" text-color="grey-8"
+                          :options="selLink.records.map((r, i) => ({ value: i, label: `g${r.group}` }))"
+                          @update:model-value="syncEditFromRecord" />
+          </div>
+          <q-chip dense square color="grey-3" text-color="grey-8" :label="`scene / group ${selLink.group}`" />
           <q-separator class="q-my-md" />
-          <div class="text-caption text-grey-7">{{ sel.edge.data.desc }}</div>
-          <template v-if="!sel.edge.data.controller">
+          <div class="text-caption text-grey-7">{{ selLink.desc }}</div>
+          <q-banner v-if="selLink.status === 'removed'" dense rounded class="bg-red-1 text-red-10 q-mt-md" style="font-size: 12px">
+            This link is deleted from the device on the next <b>Sync</b>.
+            Use <b>Revert this device</b> to keep it.
+          </q-banner>
+          <q-banner v-else-if="selLink.status" dense rounded class="bg-amber-1 text-amber-10 q-mt-md" style="font-size: 12px">
+            {{ selLink.status === 'added' ? 'New link' : 'Edited link' }} — not written to the device yet. <b>Sync</b> to apply.
+          </q-banner>
+          <template v-if="selLink.status === 'removed'" />
+          <template v-else-if="!selLink.controller">
             <div class="q-mt-md">
               <div class="row items-center"><span class="text-body2">Turns on to</span><q-space /><b>{{ edit.brightness }}%</b></div>
               <q-slider v-model="edit.brightness" :min="0" :max="100" color="primary" @change="applyLevel" />
@@ -126,9 +171,10 @@
                       label="Ramp time" class="q-mt-sm" @update:model-value="applyLevel" />
           </template>
           <div v-else class="text-caption text-grey-6 q-mt-md">
-            Brightness is stored on <b>{{ sel.edge.data.linked }}</b> — configure that device to change it.
+            Brightness is stored on <b>{{ selLink.linked }}</b> — configure that device to change it.
           </div>
-          <q-btn class="q-mt-lg full-width" color="negative" outline icon="link_off" label="Remove link"
+          <q-btn v-if="selLink.status !== 'removed'" class="q-mt-lg full-width" color="negative" outline
+                 icon="link_off" :label="selLink.count > 1 ? `Remove link g${selLink.group}` : 'Remove link'"
                  :loading="busy" @click="unlink" />
         </template>
       </div>
@@ -231,16 +277,21 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, markRaw } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import DeviceNode from '@/components/DeviceNode.vue'
+import LinkEdge from '@/components/LinkEdge.vue'
 import { useInsteonStore } from '@/stores/insteon'
-import { activeRecords as activeRecs, buildDeviceNodes, buildLinkEdges, withNames } from '@/lib/graph'
-import { RAMP_OPTIONS, parseGroup, parseButton, pctToLevel, levelToPct } from '@/lib/insteon'
+import {
+  activeRecords as activeRecs, buildDeviceNodes, buildLinkEdges, withNames,
+  filterRecords, filterHub, decorateEdges, highlightNodes, rankRecords, assignSides,
+  devicesWithoutHubLink, isHubModel, placeLabels, FILTER_MODES,
+} from '@/lib/graph'
+import { RAMP_OPTIONS, parseGroup, parseButton, pctToLevel, levelToPct, describeRecord, deviceIcon } from '@/lib/insteon'
 
 const store = useInsteonStore()
 const route = useRoute()
@@ -287,12 +338,51 @@ const staged = reactive(new Set())
 
 const deviceNames = computed(() => store.devices.map((d) => d.name))
 const selectedModel = computed(() => store.deviceByName(selected.value)?.model)
-const iconFor = (m) => ({ '2477D': 'lightbulb', '2477S': 'toggle_on', '2487S': 'dialpad', '2413U': 'router', modem: 'router' }[m] || 'device_hub')
+const iconFor = (d) => deviceIcon(d.product, d.model)
 
 const addrToName = computed(() => Object.fromEntries(store.devices.map((d) => [d.address.toUpperCase(), d.name])))
 const modelByAddr = computed(() => Object.fromEntries(store.devices.map((d) => [d.address.toUpperCase(), d.model])))
 const aldb = computed(() => (selected.value ? store.aldbCache[selected.value] : null))
 const records = computed(() => withNames(activeRecs(aldb.value), addrToName.value))
+// #10 baseline links the next sync deletes (ghost edges)
+const removedRecords = computed(() => withNames(aldb.value?.removed || [], addrToName.value))
+
+// #5 hub links: dimmed by default, optionally hidden (remembered per browser)
+const hubAddrs = computed(() => new Set(store.devices.filter((d) => isHubModel(d.model)).map((d) => d.address.toUpperCase())))
+const selectedIsHub = computed(() => isHubModel(selectedModel.value))
+const HUB_KEY = 'insteon-graph-hub'
+function loadShowHub() {
+  try { return localStorage.getItem(HUB_KEY) !== 'hide' } catch { return true }
+}
+const showHub = ref(loadShowHub())
+watch(showHub, (v) => { try { localStorage.setItem(HUB_KEY, v ? 'show' : 'hide') } catch { /* ignore */ } })
+const hubVisible = computed(() => showHub.value || selectedIsHub.value)
+const scenesByGroup = computed(() =>
+  Object.fromEntries((Array.isArray(store.scenes) ? store.scenes : []).map((sc) => [sc.group, sc.name])))
+
+// #2 direction filter (remembered per browser; storage may be unavailable)
+const FILTER_KEY = 'insteon-graph-filter'
+function loadFilter() {
+  try {
+    const v = localStorage.getItem(FILTER_KEY)
+    return FILTER_MODES.includes(v) ? v : 'all'
+  } catch { return 'all' }
+}
+const filterMode = ref(loadFilter())
+watch(filterMode, (v) => { try { localStorage.setItem(FILTER_KEY, v) } catch { /* ignore */ } })
+const visibleRecords = computed(() =>
+  filterHub(filterRecords(records.value, filterMode.value), hubVisible.value, hubAddrs.value))
+const visibleRemoved = computed(() =>
+  filterHub(filterRecords(removedRecords.value, filterMode.value), hubVisible.value, hubAddrs.value))
+const filterOptions = computed(() => {
+  const all = records.value.length
+  const ctrl = records.value.filter((r) => r.is_controller).length
+  return [
+    { value: 'all', label: `All ${all}` },
+    { value: 'ctrl', label: `Controllers ${ctrl}` },
+    { value: 'resp', label: `Responders ${all - ctrl}` },
+  ]
+})
 
 // names/addresses of everything the selected device is linked to
 const linkedNames = computed(() => new Set(records.value.map((r) => r.name)))
@@ -308,7 +398,8 @@ const visibleDevices = computed(() => {
     seen.add(name)
     list.push(store.devices.find((d) => d.name === name) || { name, address, model: 'generic' })
   }
-  records.value.forEach((r) => addDev(r.name, r.addr))
+  visibleRecords.value.forEach((r) => addDev(r.name, r.addr))
+  visibleRemoved.value.forEach((r) => addDev(r.name, r.addr))
   staged.forEach((name) => addDev(name))
   return list
 })
@@ -317,21 +408,94 @@ const palette = computed(() => store.devices.filter((d) => d.name !== selected.v
 const isLinked = (d) => linkedNames.value.has(d.name)
 
 // per-selected-device saved node layout (persisted so a redraw keeps the arrangement)
-const LAYOUT_KEY = 'insteon-graph-layout'
+// v2: the facing-column layout (v0.2.0) makes positions saved by v0.1.0 meaningless
+const LAYOUT_KEY = 'insteon-graph-layout-v2'
 function loadLayouts() {
   try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') } catch { return {} }
 }
 const layouts = ref(loadLayouts())
 const savedForSel = computed(() => layouts.value[selected.value] || {})
 const hasSavedLayout = computed(() => Object.keys(savedForSel.value).length > 0)
-const nodes = computed(() => buildDeviceNodes(selected.value, visibleDevices.value, savedForSel.value))
-const edges = computed(() =>
-  buildLinkEdges(selected.value, selectedModel.value, records.value, addrToName.value, modelByAddr.value))
+const edgeTypes = { link: markRaw(LinkEdge) }
+// #3 facing columns: which column each neighbour starts in
+const sides = computed(() => assignSides([...visibleRecords.value, ...visibleRemoved.value]))
+// #7 order each column by the keypad row each device connects to (from records, so
+// node layout doesn't depend on edges, which depend on node positions)
+const rank = computed(() => rankRecords([...visibleRecords.value, ...visibleRemoved.value], selectedModel.value))
+// #11 devices whose own link database has no record for the hub
+const noHubLink = computed(() => devicesWithoutHubLink(store.devices, store.aldbCache, hubAddrs.value))
+const nodes = computed(() => buildDeviceNodes(selected.value, visibleDevices.value, {
+  sides: sides.value, rank: rank.value, saved: savedForSel.value, noHubLink: noHubLink.value,
+}))
+// phase 4: live node positions (layout, overridden mid-drag) decide which dots a
+// link snaps to — always the pair facing each other
+const dragPos = ref({})
+const liveNodes = computed(() => nodes.value.map((n) =>
+  (dragPos.value[n.id] ? { ...n, position: dragPos.value[n.id] } : n)))
+const positions = computed(() => new Map(liveNodes.value.map((n) => [n.id, n.position])))
+function onNodeDrag({ node }) {
+  if (node) dragPos.value = { ...dragPos.value, [node.id]: { x: node.position.x, y: node.position.y } }
+}
+const baseEdges = computed(() => buildLinkEdges({
+  selected: selected.value,
+  selectedModel: selectedModel.value,
+  records: visibleRecords.value,
+  removed: visibleRemoved.value,
+  addrToName: addrToName.value,
+  modelByAddr: modelByAddr.value,
+  positions: positions.value,
+  sides: sides.value,
+  scenesByGroup: scenesByGroup.value,
+}))
+// #6/#8 emphasis: hovered / selected edge, edges of a clicked or hovered device
+const hoveredEdge = ref(null)
+const hoveredNode = ref(null)
+// labels placed against the actual node layout so they never collide
+const placedEdges = computed(() => placeLabels(baseEdges.value, liveNodes.value))
+const edges = computed(() => decorateEdges(placedEdges.value, {
+  hoveredEdge: hoveredEdge.value,
+  hoveredNode: hoveredNode.value,
+  selectedEdge: sel.type === 'edge' ? sel.edge?.id : null,
+  focusNode: sel.type === 'node' && sel.node?.id !== selected.value ? sel.node?.id : null,
+}))
+// generated CSS (so the nodes array is never rebuilt for purely visual state):
+// phase 4 — hide dots with no link (shown faintly on node hover for drag-to-connect);
+// #8 — fade nodes unrelated to the hovered item
+const q = (v) => JSON.stringify(String(v))
+const dimCss = computed(() => {
+  const used = new Set()
+  for (const e of baseEdges.value) {
+    used.add(`[data-nodeid=${q(e.source)}][data-handleid=${q(e.sourceHandle)}]`)
+    used.add(`[data-nodeid=${q(e.target)}][data-handleid=${q(e.targetHandle)}]`)
+  }
+  let css = '.graph-wrap .vue-flow__handle { opacity: 0; transition: opacity 0.15s; }\n'
+    + '.graph-wrap .vue-flow__node:hover .vue-flow__handle { opacity: 0.45; }\n'
+  if (used.size) css += `${[...used].map((u) => `.graph-wrap .vue-flow__handle${u}`).join(',\n')} { opacity: 1; }\n`
+  const keep = highlightNodes(baseEdges.value, { hoveredEdge: hoveredEdge.value, hoveredNode: hoveredNode.value })
+  if (keep) {
+    const not = [...keep].map((id) => `:not([data-id=${q(id)}])`).join('')
+    css += `.graph-wrap .vue-flow__node${not} { opacity: 0.35; }\n`
+  }
+  return css
+})
+function onEdgeEnter({ edge }) { hoveredEdge.value = edge?.id || null }
+function onEdgeLeave() { hoveredEdge.value = null }
+function onNodeEnter({ node }) { hoveredNode.value = node?.id || null }
+function onNodeLeave() { hoveredNode.value = null }
+// legend starts collapsed (it overlays the canvas); remembered per browser
+const LEGEND_KEY = 'insteon-graph-legend'
+function loadLegend() {
+  try { return localStorage.getItem(LEGEND_KEY) === 'open' } catch { return false }
+}
+const legendOpen = ref(loadLegend())
+watch(legendOpen, (v) => { try { localStorage.setItem(LEGEND_KEY, v ? 'open' : 'closed') } catch { /* ignore */ } })
 function onNodeDragStop({ node }) {
   if (!selected.value || !node) return
   const sel = layouts.value[selected.value] || (layouts.value[selected.value] = {})
   sel[node.id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) }
   localStorage.setItem(LAYOUT_KEY, JSON.stringify(layouts.value))
+  const { [node.id]: _done, ...rest } = dragPos.value
+  dragPos.value = rest
 }
 function resetLayout() {
   delete layouts.value[selected.value]
@@ -339,7 +503,10 @@ function resetLayout() {
   clearSel(); load()
 }
 // remount the flow when the node/edge set changes so edges never arrive before their nodes
-const graphKey = computed(() => `${selected.value}|${records.value.length}|${staged.size}|${visibleDevices.value.length}`)
+const graphKey = computed(() =>
+  `${selected.value}|${filterMode.value}|${hubVisible.value}|${records.value.length}|${removedRecords.value.length}|${staged.size}|${visibleDevices.value.length}`)
+// a filter change must not leave a hidden link/device in the properties pane
+watch([filterMode, hubVisible], () => { hoveredEdge.value = null; hoveredNode.value = null; clearSel() })
 
 async function load() {
   if (!selected.value) return
@@ -475,9 +642,20 @@ function onDrop(ev) {
 }
 
 // --- selection / properties ---
-const sel = reactive({ type: null, node: null, edge: null })
+const sel = reactive({ type: null, node: null, edge: null, recIdx: 0 })
+// the selected edge's chosen record (#4: a bundled edge holds several)
+const selLink = computed(() => {
+  if (sel.type !== 'edge' || !sel.edge?.data) return null
+  const d = sel.edge.data
+  const record = d.records?.[sel.recIdx] || d.record
+  return { ...d, record, group: record.group, addr: record.addr, desc: describeRecord(record) }
+})
+function syncEditFromRecord() {
+  const r = selLink.value?.record
+  if (r) { edit.brightness = levelToPct(r.data[0]); edit.ramp = r.data[1] }
+}
 const edit = reactive({ brightness: 100, ramp: 28 })
-function clearSel() { sel.type = null; sel.node = null; sel.edge = null }
+function clearSel() { sel.type = null; sel.node = null; sel.edge = null; sel.recIdx = 0 }
 function onNodeClick({ node }) {
   sel.type = 'node'; sel.node = node; sel.edge = null
   keyBeep.value = false; keyBeepKnown.value = false
@@ -502,8 +680,8 @@ async function toggleKeyBeep(on) {
   } catch { /* surfaced by global toast */ } finally { keyBeepBusy.value = false }
 }
 function onEdgeClick({ edge }) {
-  sel.type = 'edge'; sel.edge = edge; sel.node = null
-  edit.brightness = levelToPct(edge.data.record.data[0]); edit.ramp = edge.data.record.data[1]
+  sel.type = 'edge'; sel.edge = edge; sel.node = null; sel.recIdx = 0
+  syncEditFromRecord()
 }
 async function removeDeviceLinks() {
   busy.value = true
@@ -545,8 +723,8 @@ async function onConnect({ source, target, sourceHandle, targetHandle }) {
 async function applyLevel() {
   try {
     await store.setLinkLevel({
-      responder: selected.value, controller_address: sel.edge.data.addr, group: sel.edge.data.group,
-      level: pctToLevel(edit.brightness), ramp: edit.ramp, button: sel.edge.data.record.data[2],
+      responder: selected.value, controller_address: selLink.value.addr, group: selLink.value.group,
+      level: pctToLevel(edit.brightness), ramp: edit.ramp, button: selLink.value.record.data[2],
     })
     $q.notify({ type: 'positive', message: 'On-level updated', timeout: 900 })
     await load()
@@ -555,7 +733,7 @@ async function applyLevel() {
 async function unlink() {
   busy.value = true
   try {
-    const d = sel.edge.data
+    const d = selLink.value
     // single-sided removal keyed by address — works even if the other end is gone
     await store.removeLinkRecord({
       device: selected.value, address: d.addr, group: d.group, is_controller: d.controller,
@@ -575,6 +753,9 @@ watch(() => store.diagActivity.log.length, () => {
 })
 onMounted(async () => {
   if (!store.devices.length) await store.loadDevices()
+  // scene names for labels (#9) and every device's offline copy for badges (#11)
+  store.loadScenes().catch(() => {})
+  store.loadAllAldb().catch(() => {})
   if (route.query.device) { selected.value = String(route.query.device); await load() }
 })
 </script>
