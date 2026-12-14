@@ -132,3 +132,40 @@ test('S4 keypad card buttons run the hub mirror, never the button number as a hu
   await expect.poll(() => page.apiCalls.some((c) => c.path === '/devices/Kitchen Keypad/on')).toBe(true)
   expect(page.apiCalls.filter((c) => c.path === '/scenes/on').map((c) => c.body)).toEqual([{ group: 9 }])
 })
+
+// layout regression: nothing inside a scene card may stick out of (or be clipped by)
+// the card, at desktop, laptop and phone widths — including chips, member details
+// and the action row (the v0.4.0 review screenshot showed all three overflowing)
+for (const [w, h] of [[1280, 900], [1500, 1000], [1920, 1080], [400, 900]]) {
+  test(`S12 scene cards don't overflow at ${w}px`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h })
+    await mockApi(page, { sceneNames: { [`${KK}|3`]: 'A very long scene name that should truncate nicely in the card header' } })
+    await page.goto('/scenes')
+    await page.getByTestId('scene-system-toggle').click() // all cards, incl. system ones
+    await expect(cards(page)).toHaveCount(ALL.length)
+    const bad = await cards(page).evaluateAll((cs) => {
+      const out = []
+      for (const c of cs) {
+        const box = c.getBoundingClientRect()
+        for (const el of c.querySelectorAll('*')) {
+          const r = el.getBoundingClientRect()
+          if (!r.width || !r.height) continue
+          if (getComputedStyle(el).textOverflow === 'ellipsis') continue // truncates by design
+          if (el.closest('.ellipsis, .member-name')) continue // inside a truncating box
+          if (r.right > box.right + 1 || r.left < box.left - 1) {
+            out.push(`${c.dataset.key}: <${el.tagName.toLowerCase()} class="${el.className}"> ${Math.round(r.left)}..${Math.round(r.right)} vs card ${Math.round(box.left)}..${Math.round(box.right)}`)
+            break
+          }
+        }
+      }
+      return out
+    })
+    expect(bad).toEqual([])
+    // the delete button of every card is fully visible
+    for (const c of await cards(page).all()) {
+      const cb = await c.boundingBox()
+      const db = await c.getByTestId('scene-delete').boundingBox()
+      expect(db.x + db.width).toBeLessThanOrEqual(cb.x + cb.width + 1)
+    }
+  })
+}

@@ -179,7 +179,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
 
-const drawer = ref(true)
+// false: show-if-above still opens it on wide screens; phones start with it closed
+const drawer = ref(false)
 const store = useInsteonStore()
 const $q = useQuasar()
 const reading = ref(false)

@@ -48,11 +48,12 @@
     </div>
 
     <div class="row q-col-gutter-md">
-      <div v-for="s in visible" :key="s.key" class="col-12 col-md-6 col-lg-4">
-        <q-card flat bordered class="fit column" data-testid="scene-card" :data-key="s.key" :data-health="s.health" :data-kind="s.kind">
-          <q-card-section class="row items-center no-wrap q-pb-sm">
+      <div v-for="s in visible" :key="s.key" class="col-12 col-md-6 col-xl-4">
+        <q-card flat bordered class="scene-card fit column" data-testid="scene-card" :data-key="s.key" :data-health="s.health" :data-kind="s.kind">
+          <!-- header: avatar + title; status chips on their own wrapping line -->
+          <q-card-section class="row items-center no-wrap q-pb-xs">
             <q-avatar :color="AVATAR[s.health]" text-color="white" :icon="s.controllerIsHub ? 'router' : s.button ? 'dialpad' : 'lightbulb'" size="40px" />
-            <div class="q-ml-md col overflow-hidden">
+            <div class="q-ml-md col min-w-0">
               <div class="text-subtitle1 text-weight-medium ellipsis cursor-pointer" data-testid="scene-title">
                 {{ s.title }} <q-icon name="edit" size="14px" color="grey-5" />
                 <q-popup-edit :model-value="s.name || ''" v-slot="scope" buttons @save="(v) => rename(s, v)">
@@ -64,50 +65,50 @@
                 <span v-if="s.name">{{ s.trigger }} · </span>{{ live(s).length }} member(s)
               </div>
             </div>
+          </q-card-section>
+          <div class="chips row items-center q-px-md q-pb-sm">
             <q-chip dense square :color="CHIP[s.health].color" :text-color="CHIP[s.health].text" :icon="CHIP[s.health].icon"
-                    data-testid="scene-health">{{ CHIP[s.health].label }}</q-chip>
+                    class="q-ml-none" data-testid="scene-health">{{ CHIP[s.health].label }}</q-chip>
             <q-chip v-if="s.hubCantHear" dense square clickable color="red-1" text-color="red-9" icon="hearing_disabled"
                     data-testid="scene-hub-deaf" @click="$router.push({ name: 'hub' })">
               hub can't hear<q-tooltip>{{ s.controller }} sends this to the hub, but the hub has no record for it — fix it on Hub check</q-tooltip>
             </q-chip>
-          </q-card-section>
+            <q-chip v-if="s.pending" dense square color="amber-1" text-color="amber-10" icon="edit_note">{{ s.pending }} unsynced</q-chip>
+          </div>
 
-          <q-list dense class="col">
-            <q-item v-for="m in s.members" :key="m.addr" data-testid="scene-member-row" :data-member="m.name" :data-state="m.state">
-              <q-item-section avatar style="min-width: 28px">
-                <q-icon :name="STATE[m.state].icon" :color="STATE[m.state].color" size="18px">
-                  <q-tooltip max-width="300px">{{ stateText(s, m) }}</q-tooltip>
-                </q-icon>
-              </q-item-section>
-              <q-item-section>
-                <q-item-label :class="{ 'text-strike text-grey-6': m.state === 'removing' }">
-                  <router-link v-if="m.known" :to="{ name: 'device', params: { name: m.name } }" class="member-link">{{ m.name }}</router-link>
-                  <span v-else class="mono">{{ m.name }}</span>
-                  <q-badge v-if="m.pending" color="amber-2" text-color="amber-10" label="unsynced" class="q-ml-xs" />
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side class="text-caption">
-                <span v-if="m.levelPct != null">{{ m.levelPct }}% · {{ m.ramp }}<span v-if="m.button"> · {{ m.button }}</span></span>
+          <!-- members: icon | name (truncates) | level · ramp · button | fix -->
+          <div class="col q-px-md q-pb-sm">
+            <div v-for="m in s.members" :key="m.addr" class="member-row" data-testid="scene-member-row" :data-member="m.name" :data-state="m.state">
+              <q-icon :name="STATE[m.state].icon" :color="STATE[m.state].color" size="18px">
+                <q-tooltip max-width="300px">{{ stateText(s, m) }}</q-tooltip>
+              </q-icon>
+              <div class="member-name" :class="{ 'text-strike text-grey-6': m.state === 'removing' }">
+                <router-link v-if="m.known" :to="{ name: 'device', params: { name: m.name } }" class="member-link">{{ m.name }}</router-link>
+                <span v-else class="mono">{{ m.name }}</span>
+                <q-badge v-if="m.pending" color="amber-2" text-color="amber-10" label="unsynced" class="q-ml-xs" />
+              </div>
+              <div class="member-detail text-caption text-grey-8">
+                <template v-if="m.levelPct != null">{{ m.levelPct }}% · {{ m.ramp }}<template v-if="m.button"> · {{ m.button }}</template></template>
                 <span v-else class="text-grey-5">—</span>
-              </q-item-section>
-              <q-item-section v-if="(m.state === 'broken' && m.known) || m.state === 'unconfirmed'" side>
-                <q-btn flat round dense size="sm" icon="build" color="amber-9" data-testid="member-fix" @click="fixMember(s, m)">
+              </div>
+              <div class="member-fix">
+                <q-btn v-if="(m.state === 'broken' && m.known) || m.state === 'unconfirmed'" flat round dense size="sm" icon="build"
+                       color="amber-9" data-testid="member-fix" @click="fixMember(s, m)">
                   <q-tooltip>{{ m.state === 'broken' ? `Add the responder record on ${m.name}` : `Add the controller record on ${s.controller}` }}</q-tooltip>
                 </q-btn>
-              </q-item-section>
-            </q-item>
-          </q-list>
+              </div>
+            </div>
+          </div>
 
           <q-separator />
-          <q-card-actions>
+          <q-card-actions class="actions">
             <template v-if="mirrorOf(s)">
               <q-btn flat dense color="positive" icon="play_arrow" label="On" data-testid="scene-on" @click="run(s, true)" />
               <q-btn flat dense color="grey-8" icon="stop" label="Off" data-testid="scene-off" @click="run(s, false)" />
-              <span v-if="!s.runnable" class="text-caption text-grey-6 q-ml-xs">via hub group {{ mirrorOf(s).group }}</span>
+              <span v-if="!s.runnable" class="text-caption text-grey-6">via hub group {{ mirrorOf(s).group }}</span>
             </template>
             <template v-else>
-              <q-btn flat dense color="grey-5" icon="play_arrow" label="On" disable data-testid="scene-on">
-              </q-btn>
+              <q-btn flat dense color="grey-5" icon="play_arrow" label="On" disable data-testid="scene-on" />
               <q-btn v-if="s.kind === 'scene' && live(s).some(respondsLive) && hubDevice" flat dense no-caps color="primary"
                      icon="smart_button" label="Make runnable" data-testid="scene-mirror" @click="makeRunnable(s)">
                 <q-tooltip>The app can only start scenes the hub controls: create a hub scene with the same members</q-tooltip>
@@ -281,6 +282,22 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.scene-card { min-width: 0; overflow: hidden; }
+/* flex children must be allowed to shrink below their content (long names) */
+.scene-card > * { min-width: 0; max-width: 100%; }
+.min-w-0 { min-width: 0; }
+.chips { gap: 4px; }
+.chips .q-chip { margin: 0; }
+.member-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto 28px;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 32px;
+}
+.member-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-detail { white-space: nowrap; text-align: right; }
+.actions { flex-wrap: wrap; row-gap: 4px; }
 .member-link { color: #4f46e5; text-decoration: none; }
 .member-link:hover { text-decoration: underline; }
 </style>
