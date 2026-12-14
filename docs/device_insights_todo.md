@@ -49,4 +49,4 @@ Milestone: **v0.3.0** (base `v0.2.0`, branch `feat/v0.3.0-device-insights`)
 
 ## Release
 - [x] Bump versions to 0.3.0
-- [ ] Tag v0.3.0
+- [x] Tag v0.3.0
