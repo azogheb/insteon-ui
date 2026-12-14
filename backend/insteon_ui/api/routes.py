@@ -351,6 +351,23 @@ async def aldb_link(request: Request, body: schemas.LinkRequest) -> schemas.Acti
     return schemas.ActionResult(ok=True)
 
 
+@router.put("/aldb/record", response_model=schemas.ActionResult)
+async def aldb_upsert_record(request: Request, body: schemas.RecordUpsert) -> schemas.ActionResult:
+    """Record-level offline edit: add, change or move one record on one device."""
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, body.device)
+    original = None
+    if body.original is not None:
+        o = body.original
+        original = (o.address, o.group, o.is_controller)
+    try:
+        mgr.edit_upsert_record(body.device, body.address, body.group, body.is_controller,
+                               body.data, original)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    return schemas.ActionResult(ok=True)
+
+
 @router.delete("/aldb/record", response_model=schemas.ActionResult)
 async def aldb_remove_record(request: Request, body: schemas.RecordRemove) -> schemas.ActionResult:
     _mgr(request).edit_remove_record(body.device, body.address, body.group, body.is_controller)

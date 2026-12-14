@@ -32,11 +32,23 @@
       </q-card>
     </q-slide-transition>
 
+    <!-- search + needs-attention filter -->
+    <div class="row items-center q-gutter-sm q-mb-md">
+      <q-input v-model="search" dense outlined clearable placeholder="Search name, address, product…"
+               style="min-width: 280px" data-testid="device-search">
+        <template #prepend><q-icon name="search" /></template>
+      </q-input>
+      <q-toggle v-model="attentionOnly" dense color="amber-8" data-testid="attention-toggle"
+                :label="`Needs attention (${attentionCount})`" />
+      <q-space />
+      <div class="text-caption text-grey-6">showing {{ visibleDevices.length }} of {{ store.devices.length }}</div>
+    </div>
+
     <div class="row q-col-gutter-md">
-      <div v-for="d in store.devices" :key="d.name" class="col-12 col-sm-6 col-md-4">
-        <q-card flat bordered class="fit column">
+      <div v-for="d in visibleDevices" :key="d.name" class="col-12 col-sm-6 col-md-4">
+        <q-card flat bordered class="fit column" data-testid="device-card" :data-device="d.name">
           <q-card-section class="row items-center no-wrap">
-            <q-avatar :color="iconColor(d)" text-color="white" :icon="iconFor(d.model)" size="42px" />
+            <q-avatar :color="iconColor(d)" text-color="white" :icon="deviceIcon(d.product, d.model)" size="42px" />
             <div class="q-ml-md col overflow-hidden">
               <div class="text-subtitle1 text-weight-medium cursor-pointer ellipsis">
                 {{ d.name }}
@@ -58,6 +70,34 @@
                 </q-list>
               </q-menu>
             </q-chip>
+          </q-card-section>
+
+          <!-- link insights (from the offline working copy; no hardware traffic) -->
+          <q-card-section class="q-pt-none q-pb-sm" data-testid="card-insights"
+                          :data-controls="sum(d).controls" :data-controlled-by="sum(d).controlledBy"
+                          :data-one-sided="sum(d).oneSided">
+            <div v-if="!sum(d).loaded" class="text-caption text-grey-6">
+              <q-icon name="cloud_download" size="14px" /> links not read yet
+            </div>
+            <div v-else class="row items-center q-gutter-xs">
+              <q-chip dense square color="indigo-1" text-color="indigo-9" icon="call_made" class="q-ml-none">
+                controls {{ sum(d).controls }}<q-tooltip>Distinct devices this one controls</q-tooltip>
+              </q-chip>
+              <q-chip dense square color="teal-1" text-color="teal-9" icon="call_received">
+                controlled by {{ sum(d).controlledBy }}<q-tooltip>Distinct devices that control this one</q-tooltip>
+              </q-chip>
+              <q-chip v-if="sum(d).oneSided" dense square color="amber-2" text-color="amber-10" icon="warning" clickable
+                      data-testid="chip-one-sided" @click="openDetails(d, 'oneSided')">
+                {{ sum(d).oneSided }} one-sided<q-tooltip>Links missing the record on the other device — click to see them</q-tooltip>
+              </q-chip>
+              <q-chip v-if="sum(d).pending" dense square color="amber-1" text-color="amber-10" icon="edit_note">
+                {{ sum(d).pending }} unsynced
+              </q-chip>
+              <q-chip v-if="sum(d).noHubLink" dense square color="amber-1" text-color="amber-10" icon="link_off">
+                no hub link<q-tooltip>No record for the hub in this device's link database</q-tooltip>
+              </q-chip>
+              <q-chip v-if="sum(d).incomplete" dense square color="orange-2" text-color="orange-10" icon="warning">incomplete read</q-chip>
+            </div>
           </q-card-section>
 
           <q-separator v-if="controllable(d)" />
@@ -101,7 +141,9 @@
 
           <q-separator />
           <q-card-actions>
-            <q-btn flat dense color="primary" icon="hub" label="Links" :to="{ name: 'links', query: { device: d.name } }" />
+            <q-btn unelevated dense color="primary" icon="table_rows" label="Details" class="q-px-sm"
+                   :to="{ name: 'device', params: { name: d.name } }" data-testid="card-details" />
+            <q-btn flat dense color="primary" icon="hub" label="Graph" :to="{ name: 'links', query: { device: d.name } }" />
             <q-space />
             <q-btn flat dense round color="negative" icon="delete" @click="removeDevice(d.name)" />
           </q-card-actions>
@@ -116,7 +158,9 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
 import { api } from '@/api'
-import { KEYPAD_BUTTONS, levelToPct } from '@/lib/insteon'
+import { useRouter } from 'vue-router'
+import { KEYPAD_BUTTONS, levelToPct, deviceIcon } from '@/lib/insteon'
+import { deviceSummary } from '@/lib/links'
 
 const store = useInsteonStore()
 const $q = useQuasar()
@@ -138,7 +182,26 @@ const deviceModels = [
 const MODELS = { '2477D': 'Dimmer', '2477S': 'Switch', '2487S': 'Keypad', '2413U': 'Hub / PLM', modem: 'Hub / PLM', generic: 'Other' }
 const modelLabel = (m) => MODELS[m] || m
 const controllable = (d) => ['2477D', '2477S', '2487S'].includes(d.model)
-const iconFor = (m) => ({ '2477D': 'lightbulb', '2477S': 'toggle_on', '2487S': 'dialpad', '2413U': 'router', modem: 'router' }[m] || 'device_hub')
+const router = useRouter()
+
+// link insights per device (offline working copies, loaded on mount)
+const linkCtx = computed(() => ({ devices: store.devices, aldbByName: store.aldbCache, scenesByGroup: {} }))
+const summaries = computed(() => Object.fromEntries(store.devices.map((d) => [d.name, deviceSummary(d.name, linkCtx.value)])))
+const sum = (d) => summaries.value[d.name] || { loaded: false }
+const search = ref('')
+const attentionOnly = ref(false)
+const attentionCount = computed(() => store.devices.filter((d) => sum(d).attention).length)
+const visibleDevices = computed(() => {
+  const q = (search.value || '').trim().toLowerCase()
+  return store.devices.filter((d) => {
+    if (attentionOnly.value && !sum(d).attention) return false
+    if (!q) return true
+    return [d.name, d.address, d.product, d.description].filter(Boolean).join(' ').toLowerCase().includes(q)
+  })
+})
+function openDetails(d, tile) {
+  router.push({ name: 'device', params: { name: d.name }, query: tile ? { show: tile } : {} })
+}
 const iconColor = (d) => (d.model === 'modem' || d.model === '2413U' ? 'grey-7' : 'primary')
 const addrValid = computed(() => /^[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}\.[0-9a-fA-F]{2}$/.test(add.address))
 
@@ -224,5 +287,11 @@ async function sync() {
   } catch (e) { $q.notify({ type: 'negative', message: String(e) }) } finally { syncing.value = false }
 }
 
-onMounted(() => { refreshAll() })
+onMounted(async () => {
+  // this page can mount before App.vue has fetched the device list (fresh load of
+  // /devices), so make sure it's there before loading every working copy
+  if (!store.devices.length) await store.loadDevices().catch(() => {})
+  store.loadAllAldb().catch(() => {})
+  refreshAll()
+})
 </script>

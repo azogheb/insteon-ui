@@ -902,6 +902,29 @@ class InsteonManager:
         self._offline_add(responder, caddr, group, False, responder_data or [255, 28, 1])
         self._save_worktree()
 
+    def edit_upsert_record(self, name: str, addr: str, group: int, controller: bool,
+                           data, original: tuple[str, int, bool] | None = None) -> None:
+        """Add or change ONE record in a device's working copy (record-level edit).
+
+        ``original`` is the record's current (addr, group, controller) key when
+        editing; a different new key moves the record (remove + add). Moving onto a
+        key another record already holds raises ``ValueError`` rather than merging.
+        Without ``original`` an existing key is updated in place (upsert).
+        """
+        self.get_device(name)  # KeyError -> 404
+        links = self.working.setdefault(name, [])
+        new_key = (addr.upper(), group, controller)
+        if original is not None:
+            old_key = (original[0].upper(), original[1], original[2])
+            if old_key != new_key:
+                if any(link.key() == new_key for link in links):
+                    raise ValueError(
+                        f"{name} already has a {'controller' if controller else 'responder'} "
+                        f"record for {addr.upper()} on group {group}")
+                self.working[name] = [link for link in links if link.key() != old_key]
+        self._offline_add(name, addr.upper(), group, controller, list(data))
+        self._save_worktree()
+
     def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool) -> None:
         key = (addr.upper(), group, is_controller)
         self.working[name] = [link for link in self.working.get(name, []) if link.key() != key]

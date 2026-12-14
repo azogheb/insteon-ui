@@ -15,7 +15,10 @@ export const RAMP_OPTIONS = [
 
 export function rampLabel(v) {
   const o = RAMP_OPTIONS.find((x) => x.value === v)
-  return o ? o.label : `${v}`
+  if (o) return o.label
+  // a raw byte between the curated stops: show the nearest one, marked approximate
+  if (typeof v !== 'number') return `${v}`
+  return `≈ ${RAMP_OPTIONS.find((x) => x.value === nearestRamp(v)).label}`
 }
 export function nearestRamp(v) {
   return RAMP_OPTIONS.reduce((best, o) =>

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, field_validator
 
 from ..devices.linkdb import DB, LinkRecord
 
@@ -96,6 +98,37 @@ class RecordRemove(BaseModel):
     address: str
     group: int
     is_controller: bool
+
+
+ADDRESS_PATTERN = r"^[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}$"
+
+
+class RecordKey(BaseModel):
+    address: str = Field(pattern=ADDRESS_PATTERN)
+    group: int = Field(ge=0, le=255)
+    is_controller: bool
+
+
+class RecordUpsert(BaseModel):
+    """One logical ALDB record on ``device`` (offline working copy).
+
+    ``original`` is the record's current key when editing, so address, group or
+    role can change; without it an existing key is updated in place.
+    """
+
+    device: str
+    address: str = Field(pattern=ADDRESS_PATTERN)
+    group: int = Field(ge=0, le=255)
+    is_controller: bool
+    data: list[Annotated[int, Field(ge=0, le=255)]] = Field(min_length=3, max_length=3)
+    original: RecordKey | None = None
+
+    @field_validator("address")
+    @classmethod
+    def _not_zero(cls, v: str) -> str:
+        if v.upper() == "00.00.00":
+            raise ValueError("00.00.00 is not a device address")
+        return v.upper()
 
 
 class DeviceLinksRemove(BaseModel):

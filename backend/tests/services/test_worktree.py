@@ -38,6 +38,20 @@ def test_annotate_clean_copy_has_no_status():
     assert removed == []
 
 
+def test_annotate_duplicate_keys_are_not_modified():
+    # real-world: two responder records for the hub on group 0 with different data
+    dup = [LogicalLink("4C.07.49", 0, False, [0, 28, 0]),
+           LogicalLink("4C.07.49", 0, False, [0, 27, 0])]
+    records, removed = worktree.annotate(list(dup), list(dup))
+    assert [r["status"] for r in records] == [None, None]
+    assert removed == []
+    # editing one of them only flags that one
+    work = [LogicalLink("4C.07.49", 0, False, [0, 28, 0]),
+            LogicalLink("4C.07.49", 0, False, [9, 27, 0])]
+    records, _ = worktree.annotate(work, list(dup))
+    assert [r["status"] for r in records] == [None, "modified"]
+
+
 def test_to_records_roundtrip():
     links = [LogicalLink("11.22.33", 1, True, [0, 0, 1])]
     recs = worktree.to_records(links)

@@ -129,7 +129,9 @@
                         :disable="keyBeepLoading || keyBeepBusy" @update:model-value="toggleKeyBeep" />
             </q-item-section>
           </q-item>
-          <q-btn v-if="sel.node.id !== selected" class="q-mt-md full-width" color="primary" outline
+          <q-btn class="q-mt-md full-width" color="primary" flat icon="table_rows" label="Details & link table"
+                 :to="{ name: 'device', params: { name: sel.node.id } }" data-testid="node-details" />
+          <q-btn v-if="sel.node.id !== selected" class="q-mt-sm full-width" color="primary" outline
                  icon="tune" label="Configure this device" @click="configure(sel.node.id)" />
           <q-btn v-if="sel.node.id !== selected" class="q-mt-sm full-width" color="negative" outline
                  icon="link_off" :label="`Remove all links to ${sel.node.data.label}`"
