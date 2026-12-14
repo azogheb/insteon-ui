@@ -1,0 +1,80 @@
+from insteon_ui.services import worktree
+from insteon_ui.services.manager import InsteonManager
+from insteon_ui.services.worktree import LogicalLink
+
+
+def test_diff_add_remove_modify():
+    base = [LogicalLink("11.22.33", 1, True, [0, 0, 1]),
+            LogicalLink("44.55.66", 2, False, [255, 28, 1])]
+    work = [LogicalLink("11.22.33", 1, True, [0, 0, 1]),        # unchanged
+            LogicalLink("44.55.66", 2, False, [128, 28, 1]),    # modified
+            LogicalLink("77.88.99", 3, False, [255, 28, 1])]    # added
+    ops = worktree.diff(work, base)
+    actions = {(o["action"], o["link"].addr) for o in ops}
+    assert ("modify", "44.55.66") in actions
+    assert ("add", "77.88.99") in actions
+    # nothing removed
+    assert not any(o["action"] == "remove" for o in ops)
+
+
+def test_to_records_roundtrip():
+    links = [LogicalLink("11.22.33", 1, True, [0, 0, 1])]
+    recs = worktree.to_records(links)
+    assert recs[0]["is_controller"] and recs[0]["is_valid"]
+    assert recs[0]["addr"] == "11.22.33"
+
+
+async def test_offline_read_edit_diff_write(config, sim):
+    mgr = InsteonManager(config, stream_factory=lambda: sim)
+    await mgr.connect()
+    try:
+        res = await mgr.read_all()
+        assert {d["name"] for d in res["devices"]} == {"lamp", "fan", "modem"}
+        assert mgr.diff() == []  # fresh read: working == baseline
+
+        # offline edit — no hardware writes, just the working copy
+        mgr.edit_link("lamp", "modem", 5)
+        d = mgr.diff()
+        assert any(e["device"] == "lamp" and e["action"] == "add" for e in d)
+        assert any(e["device"] == "modem" and e["action"] == "add" for e in d)
+        recs = mgr.working_records("lamp")["records"]
+        assert any(r["is_controller"] for r in recs)
+
+        # push to hardware; diff clears and the modem really got the record
+        await mgr.write_all()
+        assert mgr.diff() == []
+        modem_db = await mgr.read_aldb("modem")
+        assert any(str(r.addr) == "22.33.44" for r in modem_db.get_records_as_array())
+    finally:
+        await mgr.disconnect()
+
+
+async def test_write_device_and_pending(config, sim):
+    mgr = InsteonManager(config, stream_factory=lambda: sim)
+    await mgr.connect()
+    try:
+        await mgr.read_all()
+        mgr.edit_link("lamp", "modem", 5)
+        assert mgr.device_pending("lamp") == 1
+        assert mgr.device_pending("modem") == 1
+        r = await mgr.write_device("lamp")     # sync just the lamp
+        assert r["writes"] >= 1
+        assert mgr.device_pending("lamp") == 0
+        assert mgr.device_pending("modem") == 1  # modem still has its change
+    finally:
+        await mgr.disconnect()
+
+
+async def test_offline_edits_allowed_in_safe_mode(config, sim):
+    mgr = InsteonManager(config, stream_factory=lambda: sim)
+    await mgr.connect()
+    try:
+        mgr.read_only = True
+        await mgr.read_all()
+        mgr.edit_link("lamp", "modem", 7)      # offline edit is allowed
+        assert mgr.diff()
+        import pytest
+        with pytest.raises(PermissionError):    # but writing is blocked
+            await mgr.write_all()
+    finally:
+        await mgr.disconnect()

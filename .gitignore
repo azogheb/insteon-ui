@@ -1,0 +1,36 @@
+# --- Python (backend) ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+dist/
+.vite/
+*.local
+
+# --- Runtime state & data (device DBs, backups, working copies, hints) ---
+# Recreated by the app at runtime; not source. NOTE: data/backups holds your
+# pre-write ALDB snapshots — keep the folder locally, just don't commit it.
+backend/data/
+/data/
+
+# --- Secrets: hub host + login/password live here ---
+backend/config*.yaml
+/config/config.yaml
+
+# --- OS / editor cruft ---
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/

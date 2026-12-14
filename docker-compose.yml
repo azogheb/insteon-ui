@@ -1,0 +1,17 @@
+services:
+  insteon-ui:
+    build: .
+    container_name: insteon-ui
+    ports:
+      - "8000:8000"
+    environment:
+      # Flip to DEBUG for the full hub protocol trace (TX/RX + HUB send/recv).
+      # Overrides log_level in config.yaml. INFO | DEBUG | WARNING.
+      INSTEON_UI_LOG_LEVEL: DEBUG
+    volumes:
+      # local bind-mounts (edit these files/dirs directly on the host):
+      #   ./config/config.yaml  — copy from backend/config.example.yaml
+      #   ./data                — backups + scenes, written by the app
+      - ./config:/config
+      - ./data:/app/data
+    restart: unless-stopped

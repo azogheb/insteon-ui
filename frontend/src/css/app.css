@@ -1,0 +1,88 @@
+:root {
+  --brand-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f1f5f9;
+}
+
+/* header with a subtle brand gradient */
+.q-header {
+  background: var(--brand-grad) !important;
+}
+
+/* cards: softer radius + shadow */
+.q-card {
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.04);
+}
+
+.q-drawer {
+  background: #ffffff;
+}
+.q-drawer .q-item {
+  border-radius: 10px;
+  margin: 2px 8px;
+}
+.q-drawer .q-item.q-router-link--active {
+  background: rgba(99, 102, 241, 0.12);
+  color: #6366f1;
+  font-weight: 600;
+}
+
+/* tables: airy, striped, sticky header */
+.q-table__container {
+  border-radius: 12px;
+}
+.q-table thead th {
+  font-weight: 600;
+  color: #475569;
+  background: #f8fafc;
+}
+.q-table tbody tr:nth-child(even) {
+  background: #fafbfc;
+}
+.q-table tbody td {
+  font-size: 13px;
+}
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* custom device nodes bring their own styling — reset the VF wrapper */
+.vue-flow__node-device {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  width: auto;
+}
+.vue-flow__edge-text {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #475569;
+}
+.graph-wrap {
+  height: 100%;
+  background:
+    radial-gradient(circle at 1px 1px, #dbe2ea 1px, transparent 0) 0 0 / 18px 18px,
+    #f8fafc;
+}
+
+/* draggable palette rows */
+.palette-item {
+  cursor: grab;
+  border-radius: 10px;
+  border: 1px dashed transparent;
+}
+.palette-item:hover {
+  background: rgba(99, 102, 241, 0.06);
+  border-color: rgba(99, 102, 241, 0.4);
+}
+.palette-item:active {
+  cursor: grabbing;
+}

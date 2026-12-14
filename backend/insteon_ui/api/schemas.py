@@ -1,0 +1,141 @@
+"""Pydantic request/response DTOs for the REST API."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from ..devices.linkdb import DB, LinkRecord
+
+
+class DeviceOut(BaseModel):
+    name: str
+    address: str
+    model: str
+    product: str | None = None
+    description: str | None = None
+
+
+class DeviceIn(BaseModel):
+    name: str = ""
+    address: str
+    model: str
+
+
+class RenameRequest(BaseModel):
+    name: str
+
+
+class RecordOut(BaseModel):
+    offset: int
+    addr: str
+    type: int
+    group: int
+    data: list[int]
+    is_controller: bool
+    is_valid: bool
+
+    @classmethod
+    def from_record(cls, rec: LinkRecord) -> RecordOut:
+        return cls(offset=rec.offset, addr=str(rec.addr), type=rec.type,
+                   group=rec.group, data=list(rec.data),
+                   is_controller=rec.is_controller(), is_valid=rec.is_valid())
+
+
+class AldbOut(BaseModel):
+    device: str
+    sane: bool
+    records: list[RecordOut]
+
+    @classmethod
+    def from_db(cls, device: str, db: DB) -> AldbOut:
+        return cls(device=device, sane=db.is_sane(),
+                   records=[RecordOut.from_record(r) for r in db.get_records_as_array()])
+
+
+class OnRequest(BaseModel):
+    level: int = 0xFF
+
+
+class KeyBeepUpdate(BaseModel):
+    on: bool
+
+
+class LinkingStart(BaseModel):
+    group: int = 1
+    mode: str = "controller"  # controller | responder | auto
+
+
+class AldbSlot(BaseModel):
+    offset: int | str
+    addr: str
+    group: int
+    type: int
+    data: list[int]
+
+
+class AldbSlotWrite(BaseModel):
+    slots: list[AldbSlot]
+
+
+class LinkRequest(BaseModel):
+    controller: str
+    responder: str
+    group: int
+    controller_data: list[int] | None = None
+    responder_data: list[int] | None = None
+
+
+class UnlinkRequest(BaseModel):
+    controller: str
+    responder: str
+    group: int
+
+
+class RecordRemove(BaseModel):
+    device: str
+    address: str
+    group: int
+    is_controller: bool
+
+
+class DeviceLinksRemove(BaseModel):
+    device: str
+    address: str
+
+
+class LevelUpdate(BaseModel):
+    responder: str
+    controller_address: str
+    group: int
+    level: int
+    ramp: int = 28
+    button: int = 1
+
+
+class SceneRequest(BaseModel):
+    group: int
+
+
+class StatusOut(BaseModel):
+    connected: bool
+    hub_kind: str
+    devices: int
+    read_only: bool
+
+
+class SafeMode(BaseModel):
+    enabled: bool
+
+
+class HubUpdate(BaseModel):
+    kind: str | None = None
+    host: str | None = None
+    port: int | None = None
+    poll_ms: int | None = None
+    user: str | None = None
+    password: str | None = None
+
+
+class ActionResult(BaseModel):
+    ok: bool
+    detail: dict = Field(default_factory=dict)
