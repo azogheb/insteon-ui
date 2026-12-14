@@ -98,6 +98,8 @@ class RecordRemove(BaseModel):
     address: str
     group: int
     is_controller: bool
+    #: responders: only this button's record (data3); None = every button
+    button: int | None = Field(default=None, ge=0, le=255)
 
 
 ADDRESS_PATTERN = r"^[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}$"
@@ -107,6 +109,8 @@ class RecordKey(BaseModel):
     address: str = Field(pattern=ADDRESS_PATTERN)
     group: int = Field(ge=0, le=255)
     is_controller: bool
+    #: responders: which button's record (data3); None = the first match
+    button: int | None = Field(default=None, ge=0, le=255)
 
 
 class RecordUpsert(BaseModel):

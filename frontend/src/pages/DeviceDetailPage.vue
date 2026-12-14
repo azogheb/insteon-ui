@@ -271,7 +271,11 @@ function exportCsv() {
 const dialog = reactive({ open: false, mode: 'add', device: '', initial: null })
 const syncing = ref(false)
 const reverting = ref(false)
-const keyOf = (row) => ({ address: row.otherAddr.toUpperCase(), group: row.group, is_controller: row.controller })
+// a responder record's identity includes its button (data3): keypads hold one per button
+const keyOf = (row) => ({ address: row.otherAddr.toUpperCase(), group: row.group, is_controller: row.controller,
+  ...(row.controller ? {} : { button: row.record.data[2] }) })
+const partnerKey = (p) => ({ device: p.device, address: p.address, group: p.group, is_controller: p.is_controller,
+  ...(p.is_controller ? {} : { button: p.data[2] }) })
 const partnerForDialog = (key) => partnerOf(dialog.device, key, ctx.value)
 
 function openAdd() {
@@ -303,7 +307,7 @@ async function saveRecord({ record, original, partner }) {
     const next = partnerOf(dev, record, ctx.value)
     if (dialog.mode === 'edit' && oldPartner?.exists) {
       // move the existing partner to the new key, keeping its data
-      await store.removeLinkRecord({ device: oldPartner.device, address: oldPartner.address, group: oldPartner.group, is_controller: oldPartner.is_controller })
+      await store.removeLinkRecord(partnerKey(oldPartner))
       if (next) await store.upsertRecord({ device: next.device, address: next.address, group: next.group, is_controller: next.is_controller, data: oldPartner.data })
       touched.push(oldPartner.device)
     } else if (next && !next.exists) {
@@ -327,7 +331,7 @@ function deleteRow(row) {
   }).onOk(async (opts) => {
     await store.removeLinkRecord({ device: name.value, ...key })
     if (p?.exists && Array.isArray(opts) && opts.includes('partner')) {
-      await store.removeLinkRecord({ device: p.device, address: p.address, group: p.group, is_controller: p.is_controller })
+      await store.removeLinkRecord(partnerKey(p))
     }
     await reload(name.value, p?.device)
     $q.notify({ message: 'Record deleted (not synced yet)', timeout: 1500 })

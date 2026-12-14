@@ -79,3 +79,46 @@ def test_replace_device(sane_db):
     ops = links.plan_replace_device(sane_db, "11.22.33", "aa.bb.cc")
     assert len(ops) == 1 and ops[0].addr == InsteonAddress("aa.bb.cc")
     assert links.plan_replace_device(sane_db, "de.ad.00", "aa.bb.cc") == []
+
+
+# --- keypads: one responder record per button for the same controller + group ---
+
+def _keypad_db():
+    db = DB()
+    db.add_record(rec(0x0FFF, "4C.07.49", 0xA2, 1, [255, 28, 1]))  # Load responds to hub g1
+    db.add_record(rec(0x0FF7, "4C.07.49", 0xA2, 1, [0, 27, 4]))    # button B LED, same hub g1
+    db.add_record(rec(0x0FEF, "00.00.00", 0x00, 0, [0, 0, 0]))     # stop
+    return db
+
+
+def test_add_responder_for_another_button_is_not_already_linked():
+    db = _keypad_db()
+    # button C (data3 5) for the same hub group: a NEW record, not "already linked"
+    ops = links.plan_add_link(db, "4C.07.49", 1, [255, 28, 5], False)
+    assert ops and ops[-1].data == [255, 28, 5] and ops[-1].type == 0xA2
+    # the same button again is already linked
+    assert links.plan_add_link(db, "4C.07.49", 1, [9, 9, 4], False) == []
+
+
+def test_remove_responder_picks_the_button():
+    db = _keypad_db()
+    ops = links.plan_remove_link(db, "4C.07.49", 1, False, button=4)
+    assert [(o.offset, o.data[2]) for o in ops] == [(0x0FF7, 4)]
+    assert ops[0].type & 0x80 == 0  # deactivated
+    assert links.plan_remove_link(db, "4C.07.49", 1, False, button=6) == []
+    # no button: the first matching record (old behaviour)
+    assert len(links.plan_remove_link(db, "4C.07.49", 1, False)) == 1
+
+
+def test_modify_onlevel_targets_the_button():
+    db = _keypad_db()
+    ops = links.plan_modify_onlevel(db, "4C.07.49", 1, 255, 27, 4)
+    assert [(o.offset, o.data) for o in ops] == [(0x0FF7, [255, 27, 4])]
+    assert links.plan_modify_onlevel(db, "4C.07.49", 1, 255, 27, 6) == []
+
+
+def test_find_active_record_still_available(sane_db):
+    from insteon_ui.devices.linkdb import LinkRecord
+    search = LinkRecord(0, InsteonAddress("11.22.33"), 0xE2, 1, [0, 0, 0])
+    found = sane_db.find_active_record(search)
+    assert found is not None and found.group == 1

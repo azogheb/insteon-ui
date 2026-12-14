@@ -75,8 +75,11 @@ test('S2 members, states and health match the fixture', async ({ page }) => {
   for (const s of USER) {
     await expect(card(page, s.key), s.key).toHaveAttribute('data-health', s.health)
     for (const [name, st] of Object.entries(s.states)) {
-      await expect(card(page, s.key).locator(`[data-testid="scene-member-row"][data-member="${name}"]`), `${s.key} ${name}`)
-        .toHaveAttribute('data-state', st)
+      // a keypad may be listed once per responding button: every row has the device's state
+      const states = await card(page, s.key).locator(`[data-testid="scene-member-row"][data-member="${name}"]`)
+        .evaluateAll((rs) => rs.map((r) => r.dataset.state))
+      expect(states.length, `${s.key} ${name}`).toBeGreaterThan(0)
+      expect(new Set(states), `${s.key} ${name}`).toEqual(new Set([st]))
     }
   }
   // the facts called out in the design
@@ -169,3 +172,21 @@ for (const [w, h] of [[1280, 900], [1500, 1000], [1920, 1080], [400, 900]]) {
     }
   })
 }
+
+test('S13 a keypad with several buttons in one scene: Load and LED B, not duplicates', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/scenes')
+  const hubAddr = house.devices.find((d) => HUB.has(d.model)).address.toUpperCase()
+  // fixture: Hall Keypad responds to HUB group 1 with [255, 28, 1] (Load) AND [0, 27, 4] (button B LED, off)
+  const rows = card(page, `${hubAddr}|1`).locator('[data-testid="scene-member-row"][data-member="Hall Keypad"]')
+  await expect(rows).toHaveCount(2)
+  const load = rows.and(page.locator('[data-button="1"]'))
+  const led = rows.and(page.locator('[data-button="4"]'))
+  await expect(load.getByTestId('member-detail')).toContainText('%')
+  await expect(led.getByTestId('member-led')).toHaveText(/LED B off/)
+  await expect(led.getByTestId('member-detail')).not.toContainText('%')
+  // and the link table no longer calls them duplicates
+  await page.goto(`/devices/${encodeURIComponent('Hall Keypad')}`)
+  await expect(page.getByTestId('device-title')).toHaveText('Hall Keypad')
+  await expect(page.getByTestId('dup-badge')).toHaveCount(0)
+})

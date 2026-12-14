@@ -990,7 +990,7 @@ class InsteonManager:
     def _offline_add(self, name: str, addr: str, group: int,
                      controller: bool, data) -> None:
         links = self.working.setdefault(name, [])
-        key = (addr.upper(), group, controller)
+        key = LogicalLink(addr, group, controller, list(data)).key()
         for link in links:
             if link.key() == key:
                 link.data = list(data)
@@ -1006,7 +1006,7 @@ class InsteonManager:
         self._save_worktree()
 
     def edit_upsert_record(self, name: str, addr: str, group: int, controller: bool,
-                           data, original: tuple[str, int, bool] | None = None) -> None:
+                           data, original: tuple | None = None) -> None:
         """Add or change ONE record in a device's working copy (record-level edit).
 
         ``original`` is the record's current (addr, group, controller) key when
@@ -1016,21 +1016,28 @@ class InsteonManager:
         """
         self.get_device(name)  # KeyError -> 404
         links = self.working.setdefault(name, [])
-        new_key = (addr.upper(), group, controller)
+        new_key = LogicalLink(addr, group, controller, list(data)).key()
         if original is not None:
-            old_key = (original[0].upper(), original[1], original[2])
-            if old_key != new_key:
+            # original = (addr, group, controller[, button]); a responder without a
+            # button matches any button (older clients)
+            o_addr, o_group, o_ctrl = original[0], original[1], original[2]
+            o_button = original[3] if len(original) > 3 else None
+            moving = [link for link in links if link.matches(o_addr, o_group, o_ctrl, o_button)]
+            if not any(link.key() == new_key for link in moving):
                 if any(link.key() == new_key for link in links):
+                    what = "controller" if controller else f"responder (button {new_key[3]})"
                     raise ValueError(
-                        f"{name} already has a {'controller' if controller else 'responder'} "
-                        f"record for {addr.upper()} on group {group}")
-                self.working[name] = [link for link in links if link.key() != old_key]
+                        f"{name} already has a {what} record for {addr.upper()} on group {group}")
+                self.working[name] = [link for link in links if link not in moving[:1]]
         self._offline_add(name, addr.upper(), group, controller, list(data))
         self._save_worktree()
 
-    def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool) -> None:
-        key = (addr.upper(), group, is_controller)
-        self.working[name] = [link for link in self.working.get(name, []) if link.key() != key]
+    def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool,
+                           button: int | None = None) -> None:
+        """Remove a record; for responders only the given button's record (all buttons
+        when ``button`` is None)."""
+        self.working[name] = [link for link in self.working.get(name, [])
+                              if not link.matches(addr, group, is_controller, button)]
         self._save_worktree()
 
     def edit_remove_device(self, name: str, addr: str) -> None:
@@ -1040,9 +1047,8 @@ class InsteonManager:
 
     def edit_level(self, name: str, addr: str, group: int,
                    level: int, ramp: int, button: int) -> None:
-        key = (addr.upper(), group, False)
         for link in self.working.get(name, []):
-            if link.key() == key:
+            if link.matches(addr, group, False, button):
                 link.data = [level, ramp, button]
         self._save_worktree()
 
@@ -1176,7 +1182,7 @@ class InsteonManager:
             else:
                 plan = (dev.plan_remove_controller(link.addr, link.group)
                         if link.controller
-                        else dev.plan_remove_responder(link.addr, link.group))
+                        else dev.plan_remove_responder(link.addr, link.group, link.data[2]))
             # Apply each poke individually and COMMIT only the records the device
             # actually ACKed. A failed poke must NOT be absorbed into dev.db/baseline
             # — it has to stay pending so the user sees it didn't apply and can retry.

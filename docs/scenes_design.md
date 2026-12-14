@@ -267,6 +267,108 @@ relationships for every device, and nothing more.
   - unticking a device in the fix-all dialog leaves it untouched.
 - D2, D6 and D7 are updated to the device-to-device one-sided rule.
 
+## Phase 7 — button LEDs in scenes (user request, 2026-12-14)
+The user wants to control **keypad button illumination from scenes**. The app couldn't
+do that meaningfully.
+
+### The fact this rests on
+A keypad member of a scene holds a responder record whose **data3 selects which of its
+buttons reacts**:
+- **data3 = 1 (Load):** the keypad switches its own load. The level/ramp in data1/data2
+  apply, and the Load LED follows.
+- **data3 = 3–6 (A–D):** only that **button's LED** reacts. Nothing is switched.
+  data1 > 0 lights the LED when the scene turns on; data1 = 0 turns it off. Ramp is
+  irrelevant.
+
+The live network already uses this: Hall Keypad responds to HUB group 1 with
+`[0, 27, 4]`, which turns its **B** LED off when hub group 1 turns on.
+
+### Gaps before this phase
+- Scene cards showed such a member as "0% · 2 s · B", as if it were a light level.
+- The scene editor treated the button as a side setting, kept the level/ramp controls,
+  and had no notion of "light this button".
+- **"Make runnable" left the triggering button dark.** The hub copy didn't include the
+  keypad that owns the scene, so when the app ran it, the keypad's own button LED (or
+  load) didn't follow.
+
+### Decisions
+- **`scenes.js`** marks keypad members with data3 in 3–6 as **`led`** members. They
+  carry `ledButton` (A–D) and `ledOn` (data1 > 0), and have no level/ramp display.
+- **Scene card:** an LED member shows "LED B" (or "LED B off" when data1 = 0) with a
+  button icon, not a level.
+- **Scene dialog:**
+  - Each keypad member gets a **Responds with** choice: *Load* (shows level and ramp) or
+    *Button A–D LED* (shows an "LED on / LED off when the scene turns on" toggle instead
+    of level and ramp). Raw bytes are still set: LED on = data1 255, off = 0; data2 is
+    kept; data3 = the button.
+  - An **Add button LED** shortcut adds a keypad member straight in LED mode. Only
+    keypads are offered.
+  - Pre-existing members keep their exact bytes unless changed.
+- **Make runnable / mirror:** when the scene's controller is a keypad, the hub copy
+  **also includes that keypad as a responder** with data3 = the scene's button.
+  Data1 is 255; for Load the controller's own level isn't known, so 255 at the default
+  0.5 s ramp. Running the scene from the app then lights the button that normally
+  triggers it, keeping it in step.
+  - Mirror detection still compares only the *other* responding members, so mirrors
+    created before this change are still recognised.
+  - The controller keypad's presence in the hub copy is reported as **"button follows"**
+    on the card. When it's missing from an existing mirror, a **"Light its button too"**
+    action adds it.
+- **No separate "set LED" command.** Insteon keypads do have a direct LED-bitmask
+  command, but an LED set that way is overwritten by the next scene event. Driving LEDs
+  through scene membership is what keeps them correct.
+- **LED brightness (backlight level)** is a per-device setting rather than a scene
+  property, so it stays out of this phase. It's offered as a follow-up.
+
+### Responder identity includes the button (found by S13, 2026-12-14)
+- **The data.** Hall Keypad holds **two** responder records for HUB group 1:
+  `[0, 27, 4]` (button B's LED) and `[255, 28, 1]` (its Load). On multi-button keypads
+  this is normal: one responder record per button that should react to the same
+  controller + group. **data3 is part of a responder record's identity.**
+- **Since v0.1 the whole stack keyed records by (address, group, role) only:**
+  - **Working copy** (`LogicalLink.key`), diff and annotate collapsed the two records.
+    v0.3's "duplicate" badge called them duplicates, which is wrong.
+  - **Record API** (`DELETE /aldb/record`, `PUT /aldb/record`): a delete removed both,
+    and an upsert overwrote the other button.
+  - **Device write planners** (`devices/links.py`, ported from insteon-terminal):
+    - `plan_add_link` saw "already linked" and wrote nothing, so the change stayed
+      pending forever;
+    - `plan_modify_onlevel` and `plan_remove_link` hit the first record with that
+      address and group, possibly the wrong button.
+  - **Frontend:** scene members were keyed by address, so a keypad could appear only
+    once per scene, and the B LED vanished behind the Load record.
+- **Fix:** a responder record's identity is **(address, group, responder, data3)**. A
+  controller record's identity is unchanged: one per (address, group); its data3 is
+  informational.
+  - `LogicalLink.key()` adds data3 for responders. A data3 change is therefore a move
+    (remove + add), which the diff already writes correctly.
+  - `plan_add_link` / `plan_remove_link` / `plan_modify_onlevel` match data3 for
+    responders. `plan_remove_link` takes an optional `button`.
+  - The record API's `RecordRemove` and `RecordKey` (`original`) gain an optional
+    **`button`**. If it's absent, a responder delete still removes every button, which
+    is the old behaviour for old clients.
+  - Frontend: deletes and moves send `button` for responders. A record's duplicate key
+    includes data3 for responders. Scene members are one entry per responder record (a
+    keypad can be a member with its Load **and** one or more LEDs), with the controller
+    record shared per address. The scene editor allows the same keypad on several rows
+    with different "Responds with" and rejects two rows with the same keypad + button.
+  - True duplicates (same address, group, role **and** data3, e.g. Kitchen Sink's two
+    hub group-0 records, both data3 0) are still flagged and handled by annotate's
+    key+data matching.
+
+### Acceptance (phase 7)
+- **S13 (mocked):** Hall Keypad shows **twice** in HUB group 1: as Load, and as
+  "LED B off" (not as a level). LED members show no level or ramp. Hall Keypad's two
+  records are not flagged as duplicates in its link table.
+- **S14 (sim backend):** in the scene dialog, add a button LED (Hall Keypad · C) to
+  Kitchen Keypad A and save. Hall Keypad then holds a responder record for Kitchen
+  Keypad group 3 with data `[255, 28, 5]`, and the card shows "LED C".
+- **S15 (sim backend):** Make runnable on Kitchen Keypad A creates the hub copy
+  including Kitchen Keypad itself, a responder with data3 = 3, and the card shows
+  "button follows".
+- Unit tests cover `led` derivation, the mirror including the controller keypad, the
+  dialog's LED byte mapping (via the planner), and "light its button too".
+
 ## Files touched
 - `backend/insteon_ui/services/manager.py`, `api/routes.py`, `api/schemas.py`:
   scene-names endpoints. `tests/api/test_scene_names.py` (new).

@@ -738,6 +738,8 @@ async function unlink() {
     // single-sided removal keyed by address — works even if the other end is gone
     await store.removeLinkRecord({
       device: selected.value, address: d.addr, group: d.group, is_controller: d.controller,
+      // responders: only this button's record (keypads hold one per button)
+      ...(d.controller ? {} : { button: d.record.data[2] }),
     })
     $q.notify({ message: 'Link removed' })
     clearSel(); await load()

@@ -78,7 +78,8 @@
 
           <!-- members: icon | name (truncates) | level · ramp · button | fix -->
           <div class="col q-px-md q-pb-sm">
-            <div v-for="m in s.members" :key="m.addr" class="member-row" data-testid="scene-member-row" :data-member="m.name" :data-state="m.state">
+            <div v-for="m in s.members" :key="m.id" class="member-row" data-testid="scene-member-row" :data-member="m.name"
+                 :data-state="m.state" :data-button="m.data ? m.data[2] : ''">
               <q-icon :name="STATE[m.state].icon" :color="STATE[m.state].color" size="18px">
                 <q-tooltip max-width="300px">{{ stateText(s, m) }}</q-tooltip>
               </q-icon>
@@ -87,8 +88,13 @@
                 <span v-else class="mono">{{ m.name }}</span>
                 <q-badge v-if="m.pending" color="amber-2" text-color="amber-10" label="unsynced" class="q-ml-xs" />
               </div>
-              <div class="member-detail text-caption text-grey-8">
-                <template v-if="m.levelPct != null">{{ m.levelPct }}% · {{ m.ramp }}<template v-if="m.button"> · {{ m.button }}</template></template>
+              <div class="member-detail text-caption text-grey-8" data-testid="member-detail">
+                <span v-if="m.led" class="row inline items-center no-wrap" data-testid="member-led">
+                  <q-icon :name="m.ledOn ? 'radio_button_checked' : 'radio_button_unchecked'" size="14px"
+                          :color="m.ledOn ? 'amber-8' : 'grey-6'" class="q-mr-xs" />LED {{ m.ledButton }}{{ m.ledOn ? '' : ' off' }}
+                  <q-tooltip>{{ m.ledOn ? `Button ${m.ledButton}'s light turns on` : `Button ${m.ledButton}'s light turns off` }} when this scene turns on — nothing is switched</q-tooltip>
+                </span>
+                <template v-else-if="m.levelPct != null">{{ m.levelPct }}% · {{ m.ramp }}<template v-if="m.button"> · {{ m.button }}</template></template>
                 <span v-else class="text-grey-5">—</span>
               </div>
               <div class="member-fix">
@@ -106,6 +112,16 @@
               <q-btn flat dense color="positive" icon="play_arrow" label="On" data-testid="scene-on" @click="run(s, true)" />
               <q-btn flat dense color="grey-8" icon="stop" label="Off" data-testid="scene-off" @click="run(s, false)" />
               <span v-if="!s.runnable" class="text-caption text-grey-6">via hub group {{ mirrorOf(s).group }}</span>
+              <q-chip v-if="!s.runnable && mirrorFollows(s, mirrorOf(s))" dense square color="amber-1" text-color="amber-10"
+                      icon="radio_button_checked" data-testid="scene-follows">
+                {{ s.button ? `${s.button} follows` : 'follows' }}
+                <q-tooltip>Running it from the app also lights {{ s.controller }}{{ s.button ? ` button ${s.button}` : '' }}</q-tooltip>
+              </q-chip>
+              <q-btn v-else-if="!s.runnable && s.controllerKnown && !s.controllerIsHub && hubDevice" flat dense no-caps size="sm"
+                     color="primary" icon="radio_button_checked" :label="s.button ? `Light ${s.button} too` : 'Follow too'"
+                     data-testid="scene-follow" @click="lightButtonToo(s)">
+                <q-tooltip>When the app runs this scene, {{ s.controller }}{{ s.button ? `'s button ${s.button}` : '' }} doesn't light yet — add it to the hub copy</q-tooltip>
+              </q-btn>
             </template>
             <template v-else>
               <q-btn flat dense color="grey-5" icon="play_arrow" label="On" disable data-testid="scene-on" />
@@ -133,7 +149,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
-import { deriveScenes, hubMirror, freeHubGroup, isHub, planDeleteScene, planFixMember, planMirror } from '@/lib/scenes'
+import { deriveScenes, hubMirror, mirrorFollows, freeHubGroup, isHub, planDeleteScene, planFixMember, planMirror, planFollow } from '@/lib/scenes'
 import SceneDialog from '@/components/SceneDialog.vue'
 
 const store = useInsteonStore()
@@ -194,7 +210,7 @@ const visible = computed(() => {
 async function runOps(ops) {
   for (const o of ops) {
     const key = { device: o.device, address: o.address, group: o.group, is_controller: o.is_controller }
-    if (o.op === 'delete') await store.removeLinkRecord(key)
+    if (o.op === 'delete') await store.removeLinkRecord({ ...key, ...(o.button != null ? { button: o.button } : {}) })
     else await store.upsertRecord({ ...key, data: o.data, ...(o.original ? { original: o.original } : {}) })
   }
   await store.loadAllAldb()
@@ -239,6 +255,12 @@ async function makeRunnable(s) {
   await runOps(planMirror(s, hub, group))
   await store.setSceneName(`${hub.address.toUpperCase()}|${group}`, `${s.title} (app)`)
   $q.notify({ type: 'positive', message: `Hub group ${group} now mirrors ${s.title} — Sync to apply`, timeout: 2500 })
+}
+
+async function lightButtonToo(s) {
+  const m = mirrorOf(s)
+  await runOps(planFollow(s, hubDevice.value, m.group))
+  $q.notify({ type: 'positive', message: `${s.controller}${s.button ? ` ${s.button}` : ''} now follows hub group ${m.group} — Sync to apply`, timeout: 2500 })
 }
 
 async function run(s, on) {

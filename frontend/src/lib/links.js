@@ -37,7 +37,8 @@ export function linkRows(name, ctx) {
   const keyCount = new Map()
   for (const { r, status } of all) {
     if (status === 'removed') continue
-    const k = `${r.is_controller ? 'c' : 'r'}:${up(r.addr)}:${r.group}`
+    // responders: data3 (the local button) is part of a record's identity (phase 7)
+    const k = `${r.is_controller ? 'c' : `r${r.data?.[2]}`}:${up(r.addr)}:${r.group}`
     keyCount.set(k, (keyCount.get(k) || 0) + 1)
   }
   return all.map(({ r, status }) => {
@@ -92,7 +93,7 @@ export function linkRows(name, ctx) {
       bothText,
       status,
       hub: isHub(other?.model),
-      duplicate: status !== 'removed' && keyCount.get(`${ctrl ? 'c' : 'r'}:${up(r.addr)}:${r.group}`) > 1,
+      duplicate: status !== 'removed' && keyCount.get(`${ctrl ? 'c' : `r${r.data?.[2]}`}:${up(r.addr)}:${r.group}`) > 1,
       record: r,
     }
   })

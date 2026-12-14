@@ -183,7 +183,8 @@ async function save() {
     await props.onSave({
       record: { address: address.value, group: form.group, is_controller: form.is_controller, data: [...form.data] },
       original: props.mode === 'edit' && props.initial
-        ? { address: props.initial.address.toUpperCase(), group: props.initial.group, is_controller: !!props.initial.is_controller }
+        ? { address: props.initial.address.toUpperCase(), group: props.initial.group, is_controller: !!props.initial.is_controller,
+            ...(props.initial.is_controller ? {} : { button: props.initial.data[2] }) }
         : null,
       partner: !!partnerLabel.value && form.partner,
     })

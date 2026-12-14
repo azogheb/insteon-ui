@@ -387,7 +387,7 @@ async def aldb_upsert_record(request: Request, body: schemas.RecordUpsert) -> sc
     original = None
     if body.original is not None:
         o = body.original
-        original = (o.address, o.group, o.is_controller)
+        original = (o.address, o.group, o.is_controller, o.button)
     try:
         mgr.edit_upsert_record(body.device, body.address, body.group, body.is_controller,
                                body.data, original)
@@ -398,7 +398,8 @@ async def aldb_upsert_record(request: Request, body: schemas.RecordUpsert) -> sc
 
 @router.delete("/aldb/record", response_model=schemas.ActionResult)
 async def aldb_remove_record(request: Request, body: schemas.RecordRemove) -> schemas.ActionResult:
-    _mgr(request).edit_remove_record(body.device, body.address, body.group, body.is_controller)
+    _mgr(request).edit_remove_record(body.device, body.address, body.group, body.is_controller,
+                                     body.button)
     return schemas.ActionResult(ok=True)
 
 

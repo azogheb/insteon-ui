@@ -116,3 +116,19 @@ async def test_offline_edits_allowed_in_safe_mode(config, sim):
             await mgr.write_all()
     finally:
         await mgr.disconnect()
+
+
+def test_responder_identity_includes_the_button():
+    load = LogicalLink("4C.07.49", 1, False, [255, 28, 1])
+    led_b = LogicalLink("4C.07.49", 1, False, [0, 27, 4])
+    ctrl = LogicalLink("4C.07.49", 1, True, [0, 0, 1])
+    assert load.key() != led_b.key()
+    assert ctrl.key() == ("4C.07.49", 1, True, None)
+    # two buttons are two records: nothing modified, nothing removed
+    records, removed = worktree.annotate([load, led_b], [load, led_b])
+    assert [r["status"] for r in records] == [None, None] and removed == []
+    # dropping the LED is a removal of exactly that record
+    ops = worktree.diff([load], [load, led_b])
+    assert [(o["action"], o["link"].data[2]) for o in ops] == [("remove", 4)]
+    assert led_b.matches("4c.07.49", 1, False) and led_b.matches("4C.07.49", 1, False, 4)
+    assert not led_b.matches("4C.07.49", 1, False, 1)

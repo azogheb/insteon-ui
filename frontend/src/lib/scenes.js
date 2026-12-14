@@ -16,6 +16,7 @@ const buttonName = (v) => KEYPAD_BUTTONS.find((b) => b.value === v)?.label || nu
 export const sceneKey = (controllerAddr, group) => `${up(controllerAddr)}|${group}`
 
 export const DEFAULT_RESPONDER = [255, 28, 1]
+export const LED_BUTTONS = [3, 4, 5, 6] // keypad A–D: data3 selects the LED that follows
 export const defaultController = (group) => [0, 0, group]
 
 // ctx: { devices, aldbByName, sceneNames: {"AA.BB.CC|g": name} }
@@ -28,9 +29,11 @@ export function deriveScenes(ctx) {
     if (!scenes.has(key)) scenes.set(key, { key, controllerAddr: up(caddr), group, members: new Map() })
     return scenes.get(key)
   }
+  // per member device: its (one) controller-side record and its responder records —
+  // a keypad holds one responder record per button for the same scene (phase 7)
   const member = (s, addr) => {
     const a = up(addr)
-    if (!s.members.has(a)) s.members.set(a, { addr: a, ctrl: null, resp: null, ctrlRemoved: null, respRemoved: null })
+    if (!s.members.has(a)) s.members.set(a, { addr: a, ctrl: null, ctrlRemoved: null, resps: [], respsRemoved: [] })
     return s.members.get(a)
   }
   for (const d of ctx.devices) {
@@ -38,28 +41,41 @@ export function deriveScenes(ctx) {
     if (!aldb?.loaded) continue
     for (const r of valid(aldb)) {
       if (r.is_controller) member(scene(d.address, r.group), r.addr).ctrl = r
-      else member(scene(r.addr, r.group), d.address).resp = r
+      else member(scene(r.addr, r.group), d.address).resps.push(r)
     }
     for (const r of aldb.removed || []) {
       if (r.is_controller) member(scene(d.address, r.group), r.addr).ctrlRemoved = r
-      else member(scene(r.addr, r.group), d.address).respRemoved = r
+      else member(scene(r.addr, r.group), d.address).respsRemoved.push(r)
     }
+  }
+  // one member entry per responder record; a device with no responder record left is
+  // one entry (controller-only = broken, or nothing = removing)
+  const entries = (m) => {
+    if (m.resps.length) {
+      const live = new Set(m.resps.map((r) => r.data[2]))
+      return [
+        ...m.resps.map((resp) => ({ ...m, resp, removedResp: null })),
+        ...m.respsRemoved.filter((r) => !live.has(r.data[2])).map((r) => ({ ...m, resp: null, removedResp: r, onlyRemoved: true })),
+      ]
+    }
+    return [{ ...m, resp: null, removedResp: m.respsRemoved[0] || null }]
   }
 
   return [...scenes.values()].map((s) => {
     const cdev = byAddr.get(s.controllerAddr) || null
     const controllerLoaded = !!(cdev && ctx.aldbByName?.[cdev.name]?.loaded)
-    const members = [...s.members.values()].map((m) => {
+    const members = [...s.members.values()].flatMap(entries).map((m) => {
       const dev = byAddr.get(m.addr) || null
       const memberLoaded = !!(dev && ctx.aldbByName?.[dev.name]?.loaded)
-      const removing = !m.ctrl && !m.resp
+      const removing = m.onlyRemoved || (!m.ctrl && !m.resp)
       let state
       if (removing) state = 'removing'
       else if (m.ctrl && m.resp) state = 'ok'
       else if (m.resp) state = controllerLoaded ? 'unconfirmed' : 'unknown'
       else state = memberLoaded ? 'broken' : 'unknown'
-      const data = m.resp?.data || null
+      const data = m.resp?.data || (removing ? m.removedResp?.data : null) || null
       return {
+        id: `${m.addr}|${m.resp ? m.resp.data[2] : m.removedResp ? m.removedResp.data[2] : 'c'}`,
         name: dev?.name || m.addr,
         addr: m.addr,
         known: !!dev,
@@ -72,9 +88,13 @@ export function deriveScenes(ctx) {
         levelPct: data ? levelToPct(data[0]) : null,
         ramp: data ? rampLabel(data[1]) : null,
         button: data && dev && isKeypad(dev.model) ? buttonName(data[2]) : null,
-        pending: [m.ctrl?.status, m.resp?.status].some(Boolean) || !!(m.ctrlRemoved || m.respRemoved),
+        // a keypad responding with button A–D only drives that button's LED (phase 7)
+        led: !!(data && dev && isKeypad(dev.model) && LED_BUTTONS.includes(data[2])),
+        ledButton: data && dev && isKeypad(dev.model) && LED_BUTTONS.includes(data[2]) ? buttonName(data[2]) : null,
+        ledOn: !!(data && data[0] > 0),
+        pending: [m.ctrl?.status, m.resp?.status].some(Boolean) || !!(m.ctrlRemoved || m.removedResp),
       }
-    }).sort((a, b) => a.name.localeCompare(b.name))
+    }).sort((a, b) => a.name.localeCompare(b.name) || String(a.id).localeCompare(String(b.id)))
 
     const allLive = members.filter((m) => m.state !== 'removing')
     // the hub's own membership (it listening to the controller) is checked on the
@@ -119,19 +139,34 @@ export function deriveScenes(ctx) {
   }).sort((a, b) => a.controller.localeCompare(b.controller) || a.group - b.group)
 }
 
-// Working (responding) non-hub members of a scene, as a comparable set.
-const respondingSet = (s) => new Set(s.members
-  .filter((m) => !m.hub && (m.state === 'ok' || m.state === 'unconfirmed')).map((m) => m.addr))
+const responds = (m) => m.state === 'ok' || m.state === 'unconfirmed'
+// Working (responding) non-hub members of a scene, as a comparable set; `except` is
+// left out (a mirror may include the original scene's controller so its button follows).
+const respondingSet = (s, except = null) => new Set(s.members
+  .filter((m) => !m.hub && responds(m) && m.addr !== except).map((m) => m.addr))
 
-// The hub scene that mirrors `scene` (same responding members) — the only way the
-// app can run a scene the hub doesn't control. A hub scene is its own mirror.
+// The hub scene that mirrors `scene` (same responding members, ignoring the original
+// controller's own membership) — the only way the app can run a scene the hub
+// doesn't control. A hub scene is its own mirror.
 export function hubMirror(scene, scenes) {
   if (scene.runnable) return scene
   const want = respondingSet(scene)
   if (!want.size) return null
-  return scenes.find((h) => h.runnable && h.health !== 'deleting'
-    && respondingSet(h).size === want.size && [...want].every((a) => respondingSet(h).has(a))) || null
+  return scenes.find((h) => {
+    if (!h.runnable || h.health === 'deleting') return false
+    const got = respondingSet(h, scene.controllerAddr)
+    return got.size === want.size && [...want].every((a) => got.has(a))
+  }) || null
 }
+
+// Does running `mirror` also drive the original controller's own button/load?
+export function mirrorFollows(scene, mirror) {
+  return !!mirror && mirror !== scene && mirror.members.some((m) => m.addr === scene.controllerAddr && responds(m))
+}
+
+// data the original controller uses when it follows its own scene: its button
+// (keypad) or load (anything else) at full level.
+const followData = (scene) => [255, 28, scene.button ? scene.group : 1]
 
 export function freeHubGroup(scenes, hubAddr) {
   const used = new Set(scenes.filter((s) => s.controllerAddr === up(hubAddr)).map((s) => s.group))
@@ -146,14 +181,15 @@ const ctrlOp = (controller, addr, group, data, original) =>
   ({ op: 'upsert', device: controller, address: up(addr), group, is_controller: true, data, ...(original ? { original } : {}) })
 const respOp = (member, controllerAddr, group, data, original) =>
   ({ op: 'upsert', device: member, address: up(controllerAddr), group, is_controller: false, data, ...(original ? { original } : {}) })
-const del = (device, address, group, isController) =>
-  ({ op: 'delete', device, address: up(address), group, is_controller: isController })
+const del = (device, address, group, isController, button) =>
+  ({ op: 'delete', device, address: up(address), group, is_controller: isController, ...(isController ? {} : { button }) })
 
 export function planDeleteScene(scene) {
   const ops = []
+  const ctrlDone = new Set()
   for (const m of scene.members) {
-    if (m.ctrl) ops.push(del(scene.controller, m.addr, scene.group, true))
-    if (m.resp && m.known) ops.push(del(m.name, scene.controllerAddr, scene.group, false))
+    if (m.ctrl && !ctrlDone.has(m.addr)) { ctrlDone.add(m.addr); ops.push(del(scene.controller, m.addr, scene.group, true)) }
+    if (m.resp && m.known) ops.push(del(m.name, scene.controllerAddr, scene.group, false, m.resp.data[2]))
   }
   return ops
 }
@@ -166,63 +202,84 @@ export function planFixMember(scene, m) {
 
 // Make a non-hub scene runnable from the app: a hub scene on `hubGroup` with the
 // same responding members at the same levels. The original scene is untouched.
+// The original controller also responds to the copy (its button LED / load follows
+// when the app runs it), unless it is the hub itself (phase 7).
 export function planMirror(scene, hub, hubGroup) {
   const ops = []
+  const ctrlDone = new Set()
   for (const m of scene.members) {
-    if (m.hub || !m.known || !(m.state === 'ok' || m.state === 'unconfirmed')) continue
-    ops.push(ctrlOp(hub.name, m.addr, hubGroup, defaultController(hubGroup)))
+    if (m.hub || !m.known || !responds(m)) continue
+    if (!ctrlDone.has(m.addr)) { ctrlDone.add(m.addr); ops.push(ctrlOp(hub.name, m.addr, hubGroup, defaultController(hubGroup))) }
     ops.push(respOp(m.name, hub.address, hubGroup, [...m.data]))
   }
+  if (scene.controllerKnown && !scene.controllerIsHub && ops.length) ops.push(...planFollow(scene, hub, hubGroup))
   return ops
+}
+
+// Add the original controller to an existing hub copy so its button follows.
+export function planFollow(scene, hub, hubGroup) {
+  return [
+    ctrlOp(hub.name, scene.controllerAddr, hubGroup, defaultController(hubGroup)),
+    respOp(scene.controller, hub.address, hubGroup, followData(scene)),
+  ]
 }
 
 // Scene editor: original (derived scene or null for a new one) vs edited
 // { controller: {name, address}, group, members: [{ name, address, data }] }.
-// Members are configured devices; unknown members of the original are kept as-is.
+// Members are configured devices; a keypad may appear on several rows (its Load and
+// button LEDs = one responder record each, keyed by data3). The controller holds one
+// controller record per member DEVICE. Unknown members of the original are kept.
 export function planSceneEdit(original, edited) {
   const ops = []
   const c = edited.controller
   const g = edited.group
-  const want = new Map(edited.members.map((m) => [up(m.address), m]))
-
   if (original && up(original.controllerAddr) !== up(c.address)) {
     // a different controller is a different scene: delete the old one, build fresh
     return [...planDeleteScene(original), ...planSceneEdit(null, edited)]
   }
-  const old = new Map((original?.members || []).filter((m) => m.state !== 'removing').map((m) => [m.addr, m]))
   const og = original ? original.group : g
-  const moved = original && og !== g
-  const origKey = (addr, isController) => ({ address: up(addr), group: og, is_controller: isController })
+  const moved = !!original && og !== g
+  const live = (original?.members || []).filter((m) => m.state !== 'removing')
+  const rkey = (addr, data3) => `${up(addr)}|${data3}`
+  const oldResp = new Map(live.filter((m) => m.resp).map((m) => [rkey(m.addr, m.resp.data[2]), m]))
+  const oldCtrl = new Map(live.filter((m) => m.ctrl).map((m) => [m.addr, m]))
+  const oldDev = new Map(live.map((m) => [m.addr, m]))
+  const want = edited.members.map((w) => ({ ...w, address: up(w.address), data: [...w.data] }))
+  const wantResp = new Map(want.map((w) => [rkey(w.address, w.data[2]), w]))
+  const wantAddrs = new Set(want.map((w) => w.address))
+  const origKey = (addr, isController, button) =>
+    ({ address: up(addr), group: og, is_controller: isController, ...(isController ? {} : { button }) })
 
-  // removed members: delete both records under the old key
-  for (const [addr, m] of old) {
-    if (want.has(addr) || !m.known) continue
-    if (m.ctrl) ops.push(del(c.name, addr, og, true))
-    if (m.resp) ops.push(del(m.name, c.address, og, false))
+  // 1. responder records no longer wanted (this device + button): delete
+  for (const [k, m] of oldResp) {
+    if (!wantResp.has(k) && m.known) ops.push(del(m.name, c.address, og, false, m.resp.data[2]))
   }
-  // unknown members can't be edited, only carried along on a move
+  // 2. controller records of devices no longer in the scene: delete
+  for (const [addr, m] of oldCtrl) {
+    if (!wantAddrs.has(addr) && m.known) ops.push(del(c.name, addr, og, true))
+  }
+  // 3. unknown members can't be edited, only carried along on a move
   if (moved) {
-    for (const [addr, m] of old) {
-      if (m.known || !m.ctrl) continue
-      ops.push(ctrlOp(c.name, addr, g, [...m.ctrl.data], origKey(addr, true)))
+    for (const m of live) {
+      if (!m.known && m.ctrl) ops.push(ctrlOp(c.name, m.addr, g, [...m.ctrl.data], origKey(m.addr, true)))
     }
   }
-  for (const [addr, w] of want) {
-    const m = old.get(addr)
-    // controller record
-    if (m?.ctrl) {
-      if (moved) ops.push(ctrlOp(c.name, addr, g, [...m.ctrl.data], origKey(addr, true)))
+  // 4. controller record per wanted device
+  for (const addr of wantAddrs) {
+    const m = oldCtrl.get(addr)
+    if (m) { if (moved) ops.push(ctrlOp(c.name, addr, g, [...m.ctrl.data], origKey(addr, true))) }
+    else ops.push(ctrlOp(c.name, addr, g, defaultController(g)))
+  }
+  // 5. responder record per wanted (device, button)
+  for (const [k, w] of wantResp) {
+    const m = oldResp.get(k)
+    const name = w.name || oldDev.get(w.address)?.name
+    if (m) {
+      const same = m.resp.data.every((v, i) => v === w.data[i])
+      if (moved) ops.push(respOp(name, c.address, g, w.data, origKey(c.address, false, m.resp.data[2])))
+      else if (!same) ops.push(respOp(name, c.address, g, w.data))
     } else {
-      ops.push(ctrlOp(c.name, addr, g, defaultController(g)))
-    }
-    // responder record
-    const data = [...w.data]
-    if (m?.resp) {
-      const same = m.resp.data.every((v, i) => v === data[i])
-      if (moved) ops.push(respOp(w.name, c.address, g, data, origKey(c.address, false)))
-      else if (!same) ops.push(respOp(w.name, c.address, g, data))
-    } else {
-      ops.push(respOp(w.name, c.address, g, data))
+      ops.push(respOp(name, c.address, g, w.data))
     }
   }
   return ops

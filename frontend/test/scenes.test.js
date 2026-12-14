@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   deriveScenes, hubMirror, freeHubGroup, planDeleteScene, planFixMember, planMirror, planSceneEdit, sceneKey,
+  mirrorFollows, planFollow,
 } from '../src/lib/scenes.js'
 
 const rec = (addr, group, ctrl, data, extra = {}) =>
@@ -92,6 +93,30 @@ describe('hub members (phase 6)', () => {
   })
 })
 
+describe('button LEDs (phase 7)', () => {
+  const ledCtx = { ...ctx, aldbByName: { ...aldbByName,
+    // kp responds to HUB group 7 with button B's LED, off when the scene turns on
+    kp: { loaded: true, records: [...aldbByName.kp.records, rec('4C.07.49', 7, false, [0, 27, 4])] },
+    HUB: { loaded: true, records: [...aldbByName.HUB.records, rec('11.11.11', 7, true)] } } }
+  const hub7 = deriveScenes(ledCtx).find((s) => s.controller === 'HUB' && s.group === 7)
+  it('marks keypad members responding with A–D as LED members', () => {
+    expect(hub7.members.find((m) => m.name === 'kp')).toMatchObject({ led: true, ledButton: 'B', ledOn: false, button: 'B' })
+    expect(hub7.members.find((m) => m.name === 'lamp')).toMatchObject({ led: false, ledButton: null })
+  })
+  it('a keypad responding with Load is not an LED member', () => {
+    const c = { ...ledCtx, aldbByName: { ...ledCtx.aldbByName, kp: { loaded: true, records: [rec('4C.07.49', 7, false, [255, 28, 1])] } } }
+    expect(deriveScenes(c).find((s) => s.controller === 'HUB' && s.group === 7).members.find((m) => m.name === 'kp').led).toBe(false)
+  })
+  it('mirror detection ignores the original controller following its copy', () => {
+    // HUB g7 = lamp + fan (+ kp following) still mirrors kp A (lamp + fan)
+    const kpA = deriveScenes(ledCtx).find((s) => s.controller === 'kp' && s.group === 3)
+    const all = deriveScenes(ledCtx)
+    expect(hubMirror(kpA, all).key).toBe('4C.07.49|7')
+    expect(mirrorFollows(kpA, hubMirror(kpA, all))).toBe(true)
+    expect(mirrorFollows(S('kp', 3), hubMirror(S('kp', 3), scenes))).toBe(false)
+  })
+})
+
 describe('mirrors and free hub groups', () => {
   it('finds the hub scene with the same responding members', () => {
     expect(hubMirror(S('kp', 3), scenes).key).toBe('4C.07.49|7')
@@ -113,9 +138,9 @@ describe('planners', () => {
   it('delete removes every record on every side', () => {
     expect(planDeleteScene(S('kp', 3))).toEqual([
       { op: 'delete', device: 'kp', address: '33.33.33', group: 3, is_controller: true },
-      { op: 'delete', device: 'fan', address: '11.11.11', group: 3, is_controller: false },
+      { op: 'delete', device: 'fan', address: '11.11.11', group: 3, is_controller: false, button: 1 },
       { op: 'delete', device: 'kp', address: '22.22.22', group: 3, is_controller: true },
-      { op: 'delete', device: 'lamp', address: '11.11.11', group: 3, is_controller: false },
+      { op: 'delete', device: 'lamp', address: '11.11.11', group: 3, is_controller: false, button: 1 },
     ])
     expect(planDeleteScene(S('mb', 6))).toEqual([
       { op: 'delete', device: 'mb', address: '33.33.33', group: 6, is_controller: true },
@@ -134,7 +159,18 @@ describe('planners', () => {
       { op: 'upsert', device: 'fan', address: '4C.07.49', group: 9, is_controller: false, data: [255, 28, 1] },
       { op: 'upsert', device: 'HUB', address: '22.22.22', group: 9, is_controller: true, data: [0, 0, 9] },
       { op: 'upsert', device: 'lamp', address: '4C.07.49', group: 9, is_controller: false, data: [128, 26, 1] },
+      // phase 7: kp itself follows the copy, with its own button A (group 3) lighting
+      { op: 'upsert', device: 'HUB', address: '11.11.11', group: 9, is_controller: true, data: [0, 0, 9] },
+      { op: 'upsert', device: 'kp', address: '4C.07.49', group: 9, is_controller: false, data: [255, 28, 3] },
     ])
+  })
+  it('a non-keypad controller follows with its load', () => {
+    const lampScene = deriveScenes({ ...ctx, aldbByName: { ...aldbByName,
+      lamp: { loaded: true, records: [...aldbByName.lamp.records, rec('33.33.33', 2, true)] },
+      fan: { loaded: true, records: [...aldbByName.fan.records, rec('22.22.22', 2, false)] } } })
+      .find((s) => s.controller === 'lamp' && s.group === 2)
+    expect(planFollow(lampScene, devices[0], 9)[1]).toEqual(
+      { op: 'upsert', device: 'lamp', address: '4C.07.49', group: 9, is_controller: false, data: [255, 28, 1] })
   })
 
   const kp = { name: 'kp', address: '11.11.11' }
@@ -151,10 +187,10 @@ describe('planners', () => {
       m('mb', '44.44.44'), // added
     ] })
     expect(ops).toEqual([
-      { op: 'delete', device: 'kp', address: '33.33.33', group: 3, is_controller: true }, // fan removed
-      { op: 'delete', device: 'fan', address: '11.11.11', group: 3, is_controller: false },
-      { op: 'upsert', device: 'lamp', address: '11.11.11', group: 3, is_controller: false, data: [255, 26, 1] },
-      { op: 'upsert', device: 'kp', address: '44.44.44', group: 3, is_controller: true, data: [0, 0, 3] },
+      { op: 'delete', device: 'fan', address: '11.11.11', group: 3, is_controller: false, button: 1 }, // fan removed
+      { op: 'delete', device: 'kp', address: '33.33.33', group: 3, is_controller: true },
+      { op: 'upsert', device: 'kp', address: '44.44.44', group: 3, is_controller: true, data: [0, 0, 3] }, // mb added
+      { op: 'upsert', device: 'lamp', address: '11.11.11', group: 3, is_controller: false, data: [255, 26, 1] }, // re-level
       { op: 'upsert', device: 'mb', address: '11.11.11', group: 3, is_controller: false, data: [255, 28, 1] },
     ])
     expect(planSceneEdit(S('kp', 3), { controller: kp, group: 3, members: [m('lamp', '22.22.22', [128, 26, 1]), m('fan', '33.33.33')] })).toEqual([])
@@ -163,9 +199,9 @@ describe('planners', () => {
     const ops = planSceneEdit(S('kp', 3), { controller: kp, group: 6, members: [m('lamp', '22.22.22', [128, 26, 1]), m('fan', '33.33.33')] })
     expect(ops).toEqual([
       { op: 'upsert', device: 'kp', address: '22.22.22', group: 6, is_controller: true, data: [0, 0, 3], original: { address: '22.22.22', group: 3, is_controller: true } },
-      { op: 'upsert', device: 'lamp', address: '11.11.11', group: 6, is_controller: false, data: [128, 26, 1], original: { address: '11.11.11', group: 3, is_controller: false } },
       { op: 'upsert', device: 'kp', address: '33.33.33', group: 6, is_controller: true, data: [0, 0, 3], original: { address: '33.33.33', group: 3, is_controller: true } },
-      { op: 'upsert', device: 'fan', address: '11.11.11', group: 6, is_controller: false, data: [255, 28, 1], original: { address: '11.11.11', group: 3, is_controller: false } },
+      { op: 'upsert', device: 'lamp', address: '11.11.11', group: 6, is_controller: false, data: [128, 26, 1], original: { address: '11.11.11', group: 3, is_controller: false, button: 1 } },
+      { op: 'upsert', device: 'fan', address: '11.11.11', group: 6, is_controller: false, data: [255, 28, 1], original: { address: '11.11.11', group: 3, is_controller: false, button: 1 } },
     ])
   })
   it('edit: a broken member gets its missing responder record', () => {
@@ -179,5 +215,47 @@ describe('planners', () => {
       { op: 'upsert', device: 'kp', address: '33.33.33', group: 6, is_controller: true, data: [0, 0, 6] },
       { op: 'upsert', device: 'fan', address: '11.11.11', group: 6, is_controller: false, data: [255, 28, 1] },
     ])
+  })
+})
+
+describe('keypads with several buttons in one scene (phase 7)', () => {
+  // kp2: a second keypad responding to HUB g7 with its Load AND button B's LED
+  const dev2 = [...devices, { name: 'kp2', address: '66.66.66', model: '2487S' }]
+  const c = { devices: dev2, sceneNames: {}, aldbByName: { ...aldbByName,
+    HUB: { loaded: true, records: [...aldbByName.HUB.records, rec('66.66.66', 7, true)] },
+    kp2: { loaded: true, records: [rec('4C.07.49', 7, false, [255, 28, 1]), rec('4C.07.49', 7, false, [0, 27, 4])] } } }
+  const hub7 = deriveScenes(c).find((s) => s.controller === 'HUB' && s.group === 7)
+  const kp2 = hub7.members.filter((m) => m.name === 'kp2')
+  it('lists each button as its own member, sharing the controller record', () => {
+    expect(kp2.map((m) => [m.id, m.led, m.state])).toEqual([['66.66.66|1', false, 'ok'], ['66.66.66|4', true, 'ok']])
+  })
+  it('deleting the scene deletes each button record and the controller record once', () => {
+    const ops = planDeleteScene(hub7).filter((o) => o.device === 'kp2' || o.address === '66.66.66')
+    expect(ops).toEqual([
+      { op: 'delete', device: 'HUB', address: '66.66.66', group: 7, is_controller: true },
+      { op: 'delete', device: 'kp2', address: '4C.07.49', group: 7, is_controller: false, button: 1 },
+      { op: 'delete', device: 'kp2', address: '4C.07.49', group: 7, is_controller: false, button: 4 },
+    ])
+  })
+  const hubC = { name: 'HUB', address: '4C.07.49' }
+  const keep = hub7.members.filter((m) => m.name !== 'kp2' && m.state !== 'removing')
+    .map((m) => ({ name: m.name, address: m.addr, data: [...m.data] }))
+  it('dropping only the LED deletes only that button record', () => {
+    const ops = planSceneEdit(hub7, { controller: hubC, group: 7, members: [...keep, { name: 'kp2', address: '66.66.66', data: [255, 28, 1] }] })
+    expect(ops).toEqual([{ op: 'delete', device: 'kp2', address: '4C.07.49', group: 7, is_controller: false, button: 4 }])
+  })
+  it('switching a row from Load to LED C replaces that button record', () => {
+    const ops = planSceneEdit(hub7, { controller: hubC, group: 7, members: [...keep,
+      { name: 'kp2', address: '66.66.66', data: [255, 28, 5] }, { name: 'kp2', address: '66.66.66', data: [0, 27, 4] }] })
+    expect(ops).toEqual([
+      { op: 'delete', device: 'kp2', address: '4C.07.49', group: 7, is_controller: false, button: 1 },
+      { op: 'upsert', device: 'kp2', address: '4C.07.49', group: 7, is_controller: false, data: [255, 28, 5] },
+    ])
+  })
+  it('the mirror adds one controller record per device', () => {
+    const kpScene = { ...hub7, runnable: false, controllerIsHub: false, controllerKnown: false, members: hub7.members }
+    const ops = planMirror(kpScene, hubC, 9)
+    expect(ops.filter((o) => o.device === 'HUB' && o.address === '66.66.66')).toHaveLength(1)
+    expect(ops.filter((o) => o.device === 'kp2').map((o) => o.data[2])).toEqual([1, 4])
   })
 })
