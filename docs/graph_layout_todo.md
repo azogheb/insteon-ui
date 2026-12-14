@@ -65,4 +65,4 @@ Milestone: **v0.2.0** (checkpoint `v0.1.0`, branch `feat/v0.2.0-graph-visuals`)
 
 ## Release
 - [x] Bump versions to 0.2.0
-- [ ] Tag v0.2.0
+- [x] Tag v0.2.0
