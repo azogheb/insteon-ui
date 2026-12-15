@@ -81,6 +81,12 @@ export const useInsteonStore = defineStore('insteon', {
     async setKeyBeep(name, on) {
       return api.setKeyBeep(name, on)
     },
+    async getLedBrightness(name) {
+      return api.getLedBrightness(name)
+    },
+    async setLedBrightness(name, level) {
+      return api.setLedBrightness(name, level)
+    },
     async writeAll() {
       const r = await api.aldbWrite()
       await this.refreshDiff()

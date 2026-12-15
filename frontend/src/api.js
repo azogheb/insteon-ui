@@ -43,6 +43,9 @@ export const api = {
   cancelLinking: () => http.post('/system/linking/cancel').then((r) => r.data),
   getKeyBeep: (name) => http.get(`/devices/${encodeURIComponent(name)}/keybeep`).then((r) => r.data),
   setKeyBeep: (name, on) => http.post(`/devices/${encodeURIComponent(name)}/keybeep`, { on }).then((r) => r.data),
+  getLedBrightness: (name) => http.get(`/devices/${encodeURIComponent(name)}/led-brightness`).then((r) => r.data),
+  setLedBrightness: (name, level) =>
+    http.post(`/devices/${encodeURIComponent(name)}/led-brightness`, { level }).then((r) => r.data),
   addDevice: (d) => http.post('/devices', d).then((r) => r.data),
   deleteDevice: (name) => http.delete(`/devices/${encodeURIComponent(name)}`).then((r) => r.data),
   renameDevice: (name, newName) =>

@@ -36,6 +36,43 @@
         </div>
       </div>
 
+      <!-- device settings: live on the device, not part of the offline working copy -->
+      <q-card v-if="settingsSupported" flat bordered class="q-mb-md" data-testid="device-settings">
+        <q-card-section class="row items-center q-col-gutter-md q-py-sm">
+          <div class="col-12 col-md-auto text-subtitle2 row items-center no-wrap">
+            <q-icon name="tune" size="20px" color="grey-7" class="q-mr-xs" />Device settings
+          </div>
+          <div class="col-12 col-sm" style="min-width: 220px">
+            <div class="row items-center text-caption no-wrap">
+              <q-icon name="light_mode" size="16px" color="amber-8" class="q-mr-xs" />
+              <span>{{ isKeypad(device.model) ? 'Button backlight' : 'Status LED' }} brightness</span>
+              <q-space />
+              <b v-if="led.known" data-testid="led-value">{{ led.pct }}%</b>
+              <span v-else class="text-grey-6" data-testid="led-value">{{ led.loading ? 'reading…' : 'unknown' }}</span>
+              <q-spinner v-if="led.saving" size="14px" color="primary" class="q-ml-xs" />
+            </div>
+            <q-slider v-model="led.pct" :min="0" :max="100" dense color="amber-8" label :label-value="`${led.pct}%`"
+                      :disable="led.loading || led.saving" data-testid="led-slider" @change="saveLed" />
+          </div>
+          <div class="col-12 col-sm-auto">
+            <q-toggle :model-value="keyBeep.on" dense color="deep-orange" :disable="keyBeep.loading || keyBeep.saving"
+                      data-testid="keybeep-toggle" @update:model-value="saveKeyBeep">
+              Beep on key press
+              <span class="text-caption text-grey-6">({{ keyBeep.loading ? 'reading…' : keyBeep.known ? (keyBeep.on ? 'on' : 'off') : 'unknown' }})</span>
+            </q-toggle>
+          </div>
+          <div class="col-auto">
+            <q-btn flat round dense icon="refresh" color="grey-7" :loading="led.loading || keyBeep.loading"
+                   data-testid="settings-refresh" @click="loadSettings">
+              <q-tooltip>Read the settings from the device again</q-tooltip>
+            </q-btn>
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none text-caption text-grey-6">
+          Applied to the device immediately (not part of Sync).
+        </q-card-section>
+      </q-card>
+
       <q-banner v-if="!summary.loaded" rounded class="bg-blue-1 text-blue-10 q-mb-md">
         <template #avatar><q-icon name="cloud_download" color="blue-8" /></template>
         This device's links haven't been read yet — use <b>Read</b> in the top bar to download them.
@@ -200,7 +237,7 @@ import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { exportFile, useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
-import { deviceIcon } from '@/lib/insteon'
+import { deviceIcon, isKeypad, hasLeds, ledToPct, pctToLed } from '@/lib/insteon'
 import { linkRows, deviceSummary, filterRows, partners, rowsToCsv, partnerOf } from '@/lib/links'
 import RecordDialog from '@/components/RecordDialog.vue'
 
@@ -366,6 +403,46 @@ function revertDevice() {
     } finally { reverting.value = false }
   })
 }
+
+// --- device settings (docs/device_settings_design.md) --------------------------
+const settingsSupported = computed(() => hasLeds(device.value?.model))
+const led = reactive({ pct: 50, known: false, loading: false, saving: false })
+const keyBeep = reactive({ on: false, known: false, loading: false, saving: false })
+let settingsFor = null // ignore late answers for a device we navigated away from
+
+async function loadSettings() {
+  const n = name.value
+  settingsFor = n
+  Object.assign(led, { known: false, loading: true })
+  Object.assign(keyBeep, { known: false, loading: true })
+  const [l, k] = await Promise.allSettled([store.getLedBrightness(n), store.getKeyBeep(n)])
+  if (settingsFor !== n) return
+  led.loading = false
+  keyBeep.loading = false
+  if (l.status === 'fulfilled' && l.value?.level != null) Object.assign(led, { pct: ledToPct(l.value.level), known: true })
+  if (k.status === 'fulfilled' && k.value?.on != null) Object.assign(keyBeep, { on: k.value.on, known: true })
+}
+async function saveLed(pct) {
+  led.saving = true
+  try {
+    const r = await store.setLedBrightness(name.value, pctToLed(pct))
+    if (r?.ok) {
+      led.known = true
+      $q.notify({ icon: 'light_mode', message: `${name.value}: LED brightness ${pct}%`, timeout: 1200 })
+    } else {
+      $q.notify({ type: 'warning', message: `${name.value} didn't acknowledge the change — try again` })
+    }
+  } catch { /* surfaced by global toast */ } finally { led.saving = false }
+}
+async function saveKeyBeep(on) {
+  keyBeep.saving = true
+  try {
+    const r = await store.setKeyBeep(name.value, on)
+    if (r?.detail?.ok) Object.assign(keyBeep, { on, known: true })
+    else $q.notify({ type: 'warning', message: `${name.value} didn't acknowledge the change — try again` })
+  } catch { /* surfaced by global toast */ } finally { keyBeep.saving = false }
+}
+watch([name, settingsSupported], ([, ok]) => { if (ok) loadSettings() }, { immediate: true })
 
 // a different device (partner link) resets the filters; ?show=<tile> preselects one
 watch(name, resetFilters)

@@ -198,6 +198,59 @@ class InsteonManager:
                 dev.set_key_beep_msg(on), aldb_service._is_ack_of_direct, timeout=3.0)
         return {"name": name, "on": on, "ok": ack is not None}
 
+    async def get_led_brightness(self, name: str, timeout: float = 3.0) -> dict:
+        """Read the status-LED / keypad backlight brightness (0-127) with the
+        "extended get". ``level`` is None if the device didn't answer."""
+        from ..devices.light import Light
+        dev = self.get_device(name)
+        if not isinstance(dev, Light):
+            return {"name": name, "supported": False, "level": None}
+        target = str(dev.address).upper()
+
+        def is_reply(m) -> bool:
+            return (m.get_command_number() == 0x51
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and Light.parse_ext_status(m) is not None)
+
+        level = raw = None
+        async with self._fast_poll():
+            for _ in range(3):
+                reply = await self._require_conn().request(
+                    dev.get_ext_status_msg(), is_reply, timeout=timeout)
+                if reply is not None:
+                    status = Light.parse_ext_status(reply)
+                    level, raw = status["led_brightness"], status["raw"]
+                    break
+        logger.debug("extended get {}: {}", name, raw)
+        return {"name": name, "supported": True, "level": level, "raw": raw,
+                "min": Light.LED_MIN, "max": Light.LED_MAX}
+
+    async def set_led_brightness(self, name: str, level: int, timeout: float = 3.0) -> dict:
+        """Set the status-LED / keypad backlight brightness (0-127). Retried; ``ok``
+        means the device acknowledged it."""
+        from ..devices.light import Light
+        dev = self.get_device(name)
+        if not isinstance(dev, Light):
+            return {"name": name, "supported": False, "ok": False}
+        if not Light.LED_MIN <= level <= Light.LED_MAX:
+            raise ValueError(f"LED brightness must be {Light.LED_MIN}-{Light.LED_MAX}")
+        target = str(dev.address).upper()
+
+        def is_ack(m) -> bool:
+            return (m.get_command_number() == 0x50 and m.is_ack_of_direct()
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and m.get_byte("command1") == 0x2E)
+
+        ok = False
+        async with self._fast_poll():
+            for _ in range(3):
+                if await self._require_conn().request(
+                        dev.set_led_brightness_msg(level), is_ack, timeout=timeout) is not None:
+                    ok = True
+                    break
+        logger.info("LED brightness {} -> {}: {}", name, level, "ok" if ok else "no ack")
+        return {"name": name, "level": level, "ok": ok}
+
     async def start_linking(self, group: int = 1, mode: str = "controller") -> dict:
         """Put the hub/modem into all-linking mode. Then press the SET button on the
         device to (re)create a link — the reliable way to link an i2CS device that

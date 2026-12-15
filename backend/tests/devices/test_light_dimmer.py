@@ -70,3 +70,30 @@ def test_op_flag_unknown():
 
     with pytest.raises(KeyError):
         d().set_op_flag_msg("nope")
+
+
+def _ext_reply(cmd_num_msg="ExtendedMessageReceived", c1=0x2E, d2=0x01):
+    from insteon_ui.protocol.definitions import make_message
+    m = make_message(cmd_num_msg)
+    m.set_byte("messageFlags", 0x1F)
+    m.set_byte("command1", c1)
+    m.set_byte("userData2", d2)
+    m.set_byte("userData7", 0x1C)
+    m.set_byte("userData8", 0xFF)
+    m.set_byte("userData9", 0x40)
+    return m
+
+
+def test_led_brightness_range_and_ext_status_parse():
+    from insteon_ui.devices.light import Light
+    assert (Light.LED_MIN, Light.LED_MAX) == (0x00, 0x7F)
+    st = Light.parse_ext_status(_ext_reply())
+    assert {k: st[k] for k in ("ramp_rate", "on_level", "led_brightness")} == {
+        "ramp_rate": 0x1C, "on_level": 0xFF, "led_brightness": 0x40}
+    assert st["raw"][1] == 0x01 and st["raw"][8] == 0x40 and len(st["raw"]) == 14
+    # not the response marker (D2 = 0 is our own request), wrong cmd1, or not a 0x51
+    assert Light.parse_ext_status(_ext_reply(d2=0x00)) is None
+    assert Light.parse_ext_status(_ext_reply(c1=0x2F)) is None
+    echo = d().get_ext_status_msg()
+    echo.set_byte("userData2", 0x01)
+    assert Light.parse_ext_status(echo) is None

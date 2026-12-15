@@ -172,6 +172,22 @@ async def set_key_beep(request: Request, name: str,
     return schemas.ActionResult(ok=True, detail=await mgr.set_key_beep(name, body.on))
 
 
+@router.get("/devices/{name}/led-brightness")
+async def get_led_brightness(request: Request, name: str) -> dict:
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    return await mgr.get_led_brightness(name)
+
+
+@router.post("/devices/{name}/led-brightness", response_model=schemas.ActionResult)
+async def set_led_brightness(request: Request, name: str,
+                             body: schemas.LedBrightnessUpdate) -> schemas.ActionResult:
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    detail = await mgr.set_led_brightness(name, body.level)
+    return schemas.ActionResult(ok=bool(detail.get("ok")), detail=detail)
+
+
 @router.post("/links", response_model=schemas.ActionResult)
 async def create_link(request: Request, body: schemas.LinkRequest) -> schemas.ActionResult:
     mgr = _mgr(request)

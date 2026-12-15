@@ -62,6 +62,11 @@ class KeyBeepUpdate(BaseModel):
     on: bool
 
 
+class LedBrightnessUpdate(BaseModel):
+    #: device scale 0-0x7F (see Light.LED_MIN)
+    level: int = Field(ge=0x00, le=0x7F)
+
+
 class LinkingStart(BaseModel):
     group: int = 1
     mode: str = "controller"  # controller | responder | auto
