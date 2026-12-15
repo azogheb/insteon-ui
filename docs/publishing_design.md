@@ -70,6 +70,21 @@ Publish insteon-ui as an open-source project at `github.com/bartei/insteon-ui`:
   nothing back). Scope: LAN-only, no auth, so anyone on the LAN could read the
   hub login through the UI in ≤ v0.4.1.
 
+- **Code scanning (CodeQL), fixed in v0.4.3:** four alerts, all real.
+  - `py/path-injection` ×2 in `api/app.py`: the SPA catch-all joined the URL path
+    into a file path unchecked. **Verified exploitable on the live app:**
+    `GET /..%2f..%2fconfig%2fconfig.yaml` returned the config with the hub
+    password, and `/etc/hostname` was readable too. Now the path is
+    `realpath`-resolved and served only under the static root; everything else
+    gets the SPA's `index.html`.
+  - `py/path-injection` in `store.load_backup`, via `restore_modem(filename)` from
+    the URL: the name is resolved and must stay inside `data/backups`, otherwise
+    `FileNotFoundError` → 404.
+  - `js/prototype-polluting-assignment` in `LinkGraphPage.vue`: saved layouts are
+    keyed by device names; now prototype-less objects, with `__proto__`,
+    `constructor` and `prototype` refused.
+  - Tests: `tests/api/test_path_safety.py` (fails on the old code), Playwright L6.
+
 ## Files touched
 
 - `LICENSE` (GPL-3.0 text); license fields in `backend/pyproject.toml` and

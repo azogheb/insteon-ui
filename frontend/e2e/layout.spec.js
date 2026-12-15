@@ -86,3 +86,17 @@ test('L5 Settings never shows the hub password and never sends it back unchanged
   expect(sent).not.toHaveProperty('password_set')
   expect(sent).toMatchObject({ host: '192.168.1.50', user: 'hubuser' })
 })
+
+test('L6 saved graph layouts cannot pollute Object.prototype (CodeQL js/prototype-polluting-assignment)', async ({ page }) => {
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('insteon-graph-layout-v2',
+        '{"__proto__":{"polluted":{"x":1,"y":2}},"constructor":{"a":{"x":0,"y":0}},"Kitchen Keypad":{"HUB":{"x":10,"y":20}}}')
+    } catch { /* storage blocked */ }
+  })
+  await mockApi(page)
+  await page.goto(`/links?device=${encodeURIComponent('Kitchen Keypad')}`)
+  await page.locator('g.link-edge').first().waitFor()
+  expect(await page.evaluate(() => ({}).polluted)).toBeUndefined()
+  expect(await page.evaluate(() => Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted'))).toBe(false)
+})

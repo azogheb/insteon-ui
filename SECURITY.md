@@ -7,7 +7,7 @@ patch release of the current minor version.
 
 | Version | Supported |
 | ------- | --------- |
-| 0.4.x (latest; ≥ 0.4.2 strongly recommended) | ✅ |
+| 0.4.x (latest; ≥ 0.4.3 strongly recommended) | ✅ |
 | < 0.4 | ❌ |
 
 Use `ghcr.io/bartei/insteon-ui:latest`, or pin a release and update when a
