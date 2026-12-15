@@ -60,6 +60,16 @@ Publish insteon-ui as an open-source project at `github.com/bartei/insteon-ui`:
   `../backups/insteon-ui-backend-data-legacy-*.tar.gz` and removed, together
   with the unmodified `insteon-terminal` reference clone (public upstream).
 
+- **Hub password exposed by the API (fixed in v0.4.2):** writing SECURITY.md
+  ("the password never reaches the browser") prompted a check that proved it
+  false. `GET /api/config` returned `config.model_dump()`, password included, and
+  the Settings page put it in its form. Now `config_dict()` and `update_hub()`
+  return `hub.password_set` instead. A blank or omitted password on save means
+  "keep the stored one". Tests: `tests/api/test_config_secrets.py` (the password
+  appears in no response) and Playwright L5 (Settings shows nothing and sends
+  nothing back). Scope: LAN-only, no auth, so anyone on the LAN could read the
+  hub login through the UI in ≤ v0.4.1.
+
 ## Files touched
 
 - `LICENSE` (GPL-3.0 text); license fields in `backend/pyproject.toml` and

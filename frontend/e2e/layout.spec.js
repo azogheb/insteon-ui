@@ -70,3 +70,19 @@ test('L4 opening a scene in the editor plans no changes (no silent repairs)', as
     await expect(page.getByTestId('scene-dialog')).toHaveCount(0)
   }
 })
+
+test('L5 Settings never shows the hub password and never sends it back unchanged', async ({ page }) => {
+  // the API reports only whether a password is set (SECURITY.md)
+  await mockApi(page, { config: { hub: { kind: 'hub2014', host: '192.168.1.50', port: 25105, poll_ms: 1000,
+    user: 'hubuser', password_set: true }, modem_address: addr('HUB') } })
+  await page.goto('/settings')
+  const pw = page.getByTestId('hub-password') // Quasar puts the test id on the native input
+  await expect(pw).toHaveValue('')
+  await expect(pw).toHaveAttribute('placeholder', /stored/)
+  await page.getByRole('button', { name: /save/i }).first().click()
+  await expect.poll(() => page.apiCalls.filter((c) => c.method === 'PUT' && c.path === '/config/hub').length).toBe(1)
+  const sent = page.apiCalls.find((c) => c.path === '/config/hub').body
+  expect(sent).not.toHaveProperty('password')
+  expect(sent).not.toHaveProperty('password_set')
+  expect(sent).toMatchObject({ host: '192.168.1.50', user: 'hubuser' })
+})

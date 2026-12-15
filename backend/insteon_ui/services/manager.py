@@ -579,8 +579,18 @@ class InsteonManager:
         return await aldb_service.apply_modem_msgs(conn, msgs)
 
     # --- config (editable from the UI, persisted to YAML) ----------------
+    @staticmethod
+    def _redact_hub(hub: dict) -> dict:
+        """The hub password never leaves the server: report only whether one is set."""
+        out = dict(hub)
+        out["password_set"] = bool(out.pop("password", None))
+        return out
+
     def config_dict(self) -> dict:
-        return self.config.model_dump()
+        """The config as the API shows it: everything except secrets."""
+        data = self.config.model_dump()
+        data["hub"] = self._redact_hub(data["hub"])
+        return data
 
     def save_config(self) -> None:
         if self.config_path:
@@ -598,8 +608,10 @@ class InsteonManager:
         Switching kind to/from ``sim`` also swaps the transport so the change
         actually takes effect on a running server (the sim is no longer sticky).
         """
+        # None or "" = keep the current value (the UI never receives the stored
+        # password, so a blank field means "unchanged", not "clear it")
         hub = self.config.hub.model_copy(update={k: v for k, v in fields.items()
-                                                 if v is not None})
+                                                 if v is not None and v != ""})
         self.config.hub = hub
         self.save_config()
         self._stream_factory = self.build_sim_factory() if hub.kind == "sim" else None
@@ -607,7 +619,7 @@ class InsteonManager:
         self.read_only = hub.kind != "sim"
         with contextlib.suppress(Exception):
             await self.reconnect()
-        return hub.model_dump()
+        return self._redact_hub(hub.model_dump())
 
     @hub_op("long")
     async def detect_modem_address(self) -> str | None:
