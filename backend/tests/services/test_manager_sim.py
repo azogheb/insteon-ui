@@ -485,3 +485,34 @@ async def test_hub_write_changes_data_of_an_existing_record(manager):
     assert res["writes"] == 1 and mgr.device_pending("modem") == 0
     held = {(r.group, r.controller, tuple(r.data)) for r in sim.modem_records}
     assert held == {(1, False, (0, 0, 0)), (1, True, (0, 0, 1))}
+
+
+async def test_modem_read_waits_for_two_agreeing_walks():
+    """Regression (2026-12-14): a hub walk interleaved with status polls came back
+    garbled and became the baseline, turning 3 pending changes into 9."""
+    from insteon_ui.devices.linkdb import DB, LinkRecord
+    from insteon_ui.devices.modem import Modem
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.services import aldb_service
+
+    def db(*groups):
+        d = DB()
+        for g in groups:
+            d.add_record(LinkRecord(0, InsteonAddress("11.22.33"), 0xE2, g, [0, 0, g]))
+        return d
+
+    walks = [db(1, 2), db(1, 3), db(1, 2), db(1, 2)]   # garbled, garbled, then agreeing
+    calls = []
+
+    async def fake_read(conn, modem):
+        calls.append(1)
+        return walks[len(calls) - 1]
+    got = await aldb_service.read_modem_db_stable(None, Modem("m", "33.44.55"), read=fake_read)
+    assert len(calls) == 4 and [r.group for r in got.get_records_as_array()] == [1, 2]
+
+    # never agreeing: give up after `attempts` and use the last walk
+    walks[:] = [db(1), db(2), db(3)]
+    calls.clear()
+    got = await aldb_service.read_modem_db_stable(None, Modem("m", "33.44.55"), attempts=3,
+                                                  read=fake_read)
+    assert len(calls) == 3 and [r.group for r in got.get_records_as_array()] == [3]

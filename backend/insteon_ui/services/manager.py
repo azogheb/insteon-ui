@@ -370,7 +370,8 @@ class InsteonManager:
                         controller: bool, data) -> int:
         conn = self._require_conn()
         if isinstance(dev, Modem):
-            await aldb_service.read_modem_db(conn, dev)
+            # a garbled read would mis-count the deletes plan_write sends: agree first
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self._autosnapshot({dev.name: dev.db})
             msg = (dev.add_controller_msg(other.address, group) if controller
                    else dev.add_responder_msg(other.address, group, data))
@@ -872,7 +873,7 @@ class InsteonManager:
         dev = self.devices[name]
         try:
             if isinstance(dev, Modem):
-                db = await aldb_service.read_modem_db(conn, dev)
+                db = await aldb_service.read_modem_db_stable(conn, dev)
                 self.raw_dbs[name] = db
                 complete = True
             else:
@@ -1193,8 +1194,14 @@ class InsteonManager:
         total = len(ops)
         written = 0
         if isinstance(dev, Modem):
-            await aldb_service.read_modem_db(conn, dev)
+            # a garbled read would mis-count the deletes plan_write sends: agree first
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self._autosnapshot({dev.name: dev.db})
+            # diff against what the hub holds NOW, not the stored baseline (which may
+            # be stale or from an earlier garbled read)
+            self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
+            ops = worktree.diff(self.working.get(name, []), self.baseline[name])
+            total = len(ops)
             # Planned as a whole: the modem's delete can't target a role (see
             # Modem.plan_write), so ops on one (address, group) can't run one by one.
             msgs = dev.plan_write(
@@ -1208,7 +1215,7 @@ class InsteonManager:
             # Re-read the modem so the baseline reflects its ACTUAL state, not an
             # optimistic copy of the working set; what still differs stays pending,
             # and only the changes that really landed count as written.
-            await aldb_service.read_modem_db(conn, dev)
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self.raw_dbs[name] = dev.db
             self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
             self._save_raw_dbs()
