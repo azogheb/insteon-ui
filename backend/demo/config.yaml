@@ -1,0 +1,23 @@
+# Demo: a simulated hub with a real house's devices and links (from
+# frontend/e2e/fixtures/house.json). No hardware, no credentials. Run from backend/:
+#   INSTEON_UI_CONFIG=demo/config.yaml uv run python -m insteon_ui.server
+# Regenerate: node frontend/e2e/sim-backend.mjs <tmp> and copy (see docs/publishing_design.md).
+hub:
+  kind: sim
+modem_address: "4C.07.49"
+devices:
+  - {name: "Bathroom Mirror", address: "42.D7.12", model: "2477D", product: "2477D", description: "SwitchLinc Dimmer (Dual-Band)"}
+  - {name: "Unknown 2", address: "21.05.19", model: "2477D", product: "2477D", description: "SwitchLinc Dimmer (Dual-Band)"}
+  - {name: "Hall Keypad", address: "33.D8.A7", model: "2487S", product: "2334-232", description: "KeypadLinc Dimmer 6-button"}
+  - {name: "Garage", address: "34.08.47", model: "2477S", product: "2477S", description: "SwitchLinc Relay (Dual-Band)"}
+  - {name: "China Cabinet", address: "35.48.43", model: "2477D", product: "2456D3", description: "LampLinc Dimmer"}
+  - {name: "Kitchen Keypad", address: "3C.46.A3", model: "2487S", product: "2334-232", description: "KeypadLinc Dimmer 6-button"}
+  - {name: "Bedrooms Hall", address: "44.DE.D1", model: "2477D", product: "2474D", description: "In-LineLinc Dimmer"}
+  - {name: "Master Bedroom", address: "44.E5.F0", model: "2477D", product: "2477D", description: "SwitchLinc Dimmer (Dual-Band)"}
+  - {name: "Bathroom Light", address: "48.C5.0D", model: "2477D", product: "2477D", description: "SwitchLinc Dimmer (Dual-Band)"}
+  - {name: "Kitchen Counter", address: "70.AD.20", model: "2477D", product: "2442-222", description: "Micro Dimmer"}
+  - {name: "Kitchen Sink", address: "70.AD.55", model: "2477D", product: "2442-222", description: "Micro Dimmer"}
+  - {name: "Dining Table", address: "70.AD.8B", model: "2477D", product: "2442-222", description: "Micro Dimmer"}
+  - {name: "HUB", address: "4C.07.49", model: "2413U", product: null, description: null}
+data_dir: "./demo/state"
+log_level: INFO

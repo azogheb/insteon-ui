@@ -436,3 +436,16 @@ two files run one after the other.
 3. Live: naming a scene shows the name in the graph and the link table.
 4. Live: keypad card A–D buttons are disabled with an explanation, since the hub has
    no mirrors yet.
+
+## Editing rule: untouched members plan nothing (2026-12-15)
+
+The scene editor used to treat its member list as the complete desired state.
+So saving an *unchanged* scene silently "completed" every broken or unconfirmed
+member, adding the missing record with default data. On the real-house fixture
+that hit 14 scenes, several of them hub records written with scene defaults
+`[255, 28, 1]`: the same kind of unrequested hub change investigated on
+2026-12-14. Now each row of the original that the user didn't touch is passed as
+`keep: true`. It stays in the scene (nothing is deleted), but no record is
+planned for it, except to carry its existing records along when the scene moves
+to another group. Repairs remain explicit: the card's 🔧 buttons and Hub check.
+Tests: Vitest "editing without changes plans nothing", Playwright L4.

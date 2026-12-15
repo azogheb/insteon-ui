@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.metadata
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -20,6 +21,14 @@ from .routes import router
 from .ws import ws_router
 
 
+def _version() -> str:
+    """The installed package version (pyproject), shown in /docs and the API."""
+    try:
+        return importlib.metadata.version("insteon-ui")
+    except importlib.metadata.PackageNotFoundError:  # running from a bare checkout
+        return "0.0.0+unknown"
+
+
 def create_app(manager: InsteonManager, *, connect_on_startup: bool = True,
                static_dir: str | None = None) -> FastAPI:
     @contextlib.asynccontextmanager
@@ -34,7 +43,7 @@ def create_app(manager: InsteonManager, *, connect_on_startup: bool = True,
         finally:
             await manager.disconnect()
 
-    app = FastAPI(title="insteon-ui", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="insteon-ui", version=_version(), lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
     app.state.manager = manager

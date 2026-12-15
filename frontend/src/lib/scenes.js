@@ -233,6 +233,10 @@ export function planFollow(scene, hub, hubGroup, mirror = null) {
 // Members are configured devices; a keypad may appear on several rows (its Load and
 // button LEDs = one responder record each, keyed by data3). The controller holds one
 // controller record per member DEVICE. Unknown members of the original are kept.
+// A member with `keep: true` is an untouched row of the original: it stays in the
+// scene, but nothing is planned for it (no silent "repair" of a broken/unconfirmed
+// member with default data — the card's fix buttons and Hub check do that
+// explicitly). It is only carried along when the scene moves to another group.
 export function planSceneEdit(original, edited) {
   const ops = []
   const c = edited.controller
@@ -251,6 +255,8 @@ export function planSceneEdit(original, edited) {
   const want = edited.members.map((w) => ({ ...w, address: up(w.address), data: [...w.data] }))
   const wantResp = new Map(want.map((w) => [rkey(w.address, w.data[2]), w]))
   const wantAddrs = new Set(want.map((w) => w.address))
+  // devices with at least one edited (not kept) row: only they may gain records
+  const touched = new Set(want.filter((w) => !w.keep).map((w) => w.address))
   const origKey = (addr, isController, button) =>
     ({ address: up(addr), group: og, is_controller: isController, ...(isController ? {} : { button }) })
 
@@ -272,7 +278,7 @@ export function planSceneEdit(original, edited) {
   for (const addr of wantAddrs) {
     const m = oldCtrl.get(addr)
     if (m) { if (moved) ops.push(ctrlOp(c.name, addr, g, [...m.ctrl.data], origKey(addr, true))) }
-    else ops.push(ctrlOp(c.name, addr, g, defaultController(g)))
+    else if (touched.has(addr)) ops.push(ctrlOp(c.name, addr, g, defaultController(g)))
   }
   // 5. responder record per wanted (device, button)
   for (const [k, w] of wantResp) {
@@ -281,8 +287,8 @@ export function planSceneEdit(original, edited) {
     if (m) {
       const same = m.resp.data.every((v, i) => v === w.data[i])
       if (moved) ops.push(respOp(name, c.address, g, w.data, origKey(c.address, false, m.resp.data[2])))
-      else if (!same) ops.push(respOp(name, c.address, g, w.data))
-    } else {
+      else if (!same && !w.keep) ops.push(respOp(name, c.address, g, w.data))
+    } else if (!w.keep) {
       ops.push(respOp(name, c.address, g, w.data))
     }
   }

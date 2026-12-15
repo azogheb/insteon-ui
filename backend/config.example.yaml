@@ -1,0 +1,25 @@
+# Real-hub config template. Copy to config.yaml and fill in your values.
+#
+# The hub user/password are the login/password printed on the BACK OF THE HUB
+# (NOT your Insteon website account). Port is 25105 for the 2014+ hub.
+hub:
+  kind: hub2014          # hub2014 | legacy | sim
+  host: "192.168.1.50"   # your hub's LAN IP or hostname
+  port: 25105            # 25105 for 2014+ hub; 9761 for a legacy hub
+  poll_ms: 1000
+  user: "YOUR_HUB_LOGIN"
+  password: "YOUR_HUB_PASSWORD"
+
+# The PLM/hub's own Insteon address (find it in the event log via a GetIMInfo reply,
+# or on the hub label). Also declare it as a device with model 2413U.
+modem_address: "AA.BB.CC"
+
+devices:
+  - { name: modem, address: "AA.BB.CC", model: "2413U" }
+  # Add your devices — model is the Insteon model number:
+  #   2477D = SwitchLinc Dimmer, 2477S = SwitchLinc relay, 2487S = KeypadLinc
+  - { name: example_dimmer, address: "20.AB.26", model: "2477D" }
+  # - { name: office_keypad, address: "30.0D.9F", model: "2487S" }
+
+data_dir: ./data
+log_level: INFO

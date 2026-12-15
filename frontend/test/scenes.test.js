@@ -271,3 +271,38 @@ describe('keypads with several buttons in one scene (phase 7)', () => {
     expect(ops.filter((o) => o.device === 'kp2').map((o) => o.data[2])).toEqual([1, 4])
   })
 })
+
+describe('editing without changes plans nothing (regression: silent repairs)', () => {
+  // the real-house fixture has broken / unconfirmed members (incl. the hub) in 14
+  // scenes; opening the editor and saving used to "complete" all of them with
+  // default data — e.g. hub responder records with [255, 28, 1]
+  it('every scene of the real-house fixture: unchanged edit -> 0 ops', async () => {
+    const fs = await import('node:fs')
+    const house = JSON.parse(fs.readFileSync(new URL('../e2e/fixtures/house.json', import.meta.url), 'utf8'))
+    const all = deriveScenes({ devices: house.devices, aldbByName: house.aldb, sceneNames: {} })
+    const user = all.filter((s) => s.kind === 'scene')
+    expect(user.some((s) => s.members.some((m) => m.state === 'broken' || m.state === 'unconfirmed'))).toBe(true)
+    for (const s of user) {
+      const members = s.members.filter((m) => m.known && m.state !== 'removing')
+        .map((m) => ({ name: m.name, address: m.addr, data: m.data ? [...m.data] : [255, 28, 1], keep: true }))
+      expect(planSceneEdit(s, { controller: { name: s.controller, address: s.controllerAddr }, group: s.group, members }), s.key)
+        .toEqual([])
+    }
+  })
+  it('a kept broken member stays (not deleted), an edited one is completed, a move carries kept records', async () => {
+    const fs = await import('node:fs')
+    const house = JSON.parse(fs.readFileSync(new URL('../e2e/fixtures/house.json', import.meta.url), 'utf8'))
+    const all = deriveScenes({ devices: house.devices, aldbByName: house.aldb, sceneNames: {} })
+    const s = all.find((x) => x.title === 'Kitchen Keypad · D') // China Cabinet broken (controller record only)
+    const cc = s.members.find((m) => m.name === 'China Cabinet')
+    const row = (keep, data = [255, 28, 1]) => ({ name: cc.name, address: cc.addr, data, keep })
+    const hubRows = s.members.filter((m) => m.known && m.hub).map((m) => ({ name: m.name, address: m.addr, data: [...m.data], keep: true }))
+    const edit = (rows, group = s.group) => planSceneEdit(s, { controller: { name: s.controller, address: s.controllerAddr }, group, members: [...rows, ...hubRows] })
+    expect(edit([row(true)])).toEqual([])                          // kept: nothing, not deleted
+    expect(edit([row(false, [128, 28, 1])])).toEqual([             // edited: its responder is added
+      { op: 'upsert', device: 'China Cabinet', address: s.controllerAddr, group: s.group, is_controller: false, data: [128, 28, 1] }])
+    const moved = edit([row(true)], 9)                             // move: the controller record follows
+    expect(moved.some((o) => o.device === s.controller && o.address === cc.addr && o.group === 9 && o.is_controller)).toBe(true)
+    expect(moved.some((o) => o.device === 'China Cabinet')).toBe(false) // still nothing invented for it
+  })
+})

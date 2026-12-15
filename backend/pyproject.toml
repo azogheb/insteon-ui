@@ -2,6 +2,8 @@
 name = "insteon-ui"
 version = "0.3.0"
 description = "Self-hosted web app to configure and manage Insteon devices via a networked hub"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Stefano Bertelli" }]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

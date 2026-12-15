@@ -10,8 +10,20 @@ RUN npm run build
 
 # --- backend + serve static ---
 FROM python:3.13-slim AS backend
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+# pinned: a moving uv:latest made builds non-reproducible
+COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /uvx /bin/
 WORKDIR /app
+
+# set by CI (release.yml) from the git tag / commit
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.title="insteon-ui" \
+      org.opencontainers.image.description="Self-hosted web app to see, fix and manage the links and scenes of an Insteon network through its hub" \
+      org.opencontainers.image.source="https://github.com/bartei/insteon-ui" \
+      org.opencontainers.image.url="https://github.com/bartei/insteon-ui" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
 
 # install deps first (cached layer)
 COPY backend/pyproject.toml backend/uv.lock ./

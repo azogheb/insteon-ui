@@ -113,8 +113,10 @@ const controllerDevice = computed(() => props.devices.find((d) => up(d.address) 
 const controllerIsKeypad = computed(() => isKeypad(controllerDevice.value?.model))
 const buttonOptions = KEYPAD_BUTTONS.map((b) => ({ label: b.label, value: b.value }))
 const memberIsKeypad = (m) => (m.ledOnly && !m.address) || isKeypad(props.devices.find((d) => up(d.address) === m.address)?.model)
+// the hub isn't offered as a new member, but a row that already holds it keeps
+// showing its name (not a bare address)
 const memberOptions = (i) => props.devices
-  .filter((d) => !isHub(d.model) && up(d.address) !== form.controller
+  .filter((d) => (!isHub(d.model) || form.members[i]?.address === up(d.address)) && up(d.address) !== form.controller
     && (!form.members[i]?.ledOnly || isKeypad(d.model))
     // a keypad may be on several rows (Load + button LEDs); other devices once
     && (isKeypad(d.model) || !form.members.some((m, j) => j !== i && m.address === up(d.address))))
@@ -163,6 +165,8 @@ const edited = computed(() => ({
   group: form.group,
   members: form.members.filter((m) => m.address).map((m) => ({
     name: props.devices.find((d) => up(d.address) === m.address)?.name, address: m.address, data: [...m.data],
+    // an untouched row of the original: plan nothing for it (see planSceneEdit)
+    keep: !!m.orig && m.orig.address === m.address && m.orig.data.every((v, i) => v === m.data[i]),
   })),
 }))
 const valid = computed(() => !!edited.value.controller && groupValid.value && !groupTaken.value && !dupRows.value.size
@@ -181,7 +185,10 @@ function reset() {
     form.controller = o.controllerAddr
     form.group = o.group
     form.members = o.members.filter((m) => m.known && m.state !== 'removing')
-      .map((m) => ({ address: m.addr, data: m.data ? [...m.data] : [...DEFAULT_RESPONDER] }))
+      .map((m) => {
+        const data = m.data ? [...m.data] : [...DEFAULT_RESPONDER]
+        return { address: m.addr, data, orig: { address: m.addr, data: [...data] } }
+      })
   } else {
     form.controller = hub.value ? up(hub.value.address) : null
     form.group = hub.value ? freeHubGroup(props.scenes, hub.value.address) : 1
