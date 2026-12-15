@@ -412,3 +412,56 @@ def test_make_stream_selection():
     msim = InsteonManager(AppConfig(hub=HubConfig(kind="sim")))
     with pytest.raises(ValueError):
         msim._make_stream()
+
+
+async def test_hub_write_flips_a_record_role(manager):
+    """Regression (2026-12-14): editing a hub record from responder to controller
+    (same address + group) never reached the hub. The PLM's delete removes the FIRST
+    record matching (address, group) whatever its role, and the hub reuses freed
+    slots, so "add controller, then delete responder" deleted the new controller."""
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    lamp, fan = InsteonAddress("22.33.44"), InsteonAddress("55.66.77")
+    sim.modem_records += [
+        _ModemRecord(fan, 9, 0xE2, [0, 0, 9], True),           # removed first -> frees slot 0
+        _ModemRecord(lamp, 1, 0xA2, [255, 28, 1], False),      # flipped to controller
+        _ModemRecord(lamp, 0, 0xA2, [1, 53, 73], False),       # flipped, data kept
+        _ModemRecord(lamp, 4, 0xE2, [3, 0, 4], True),          # untouched
+    ]
+    await mgr.read_device("modem")
+    mgr.edit_remove_record("modem", "55.66.77", 9, True)
+    assert (await mgr.write_device("modem"))["writes"] == 1
+    assert sim._free_slots == [0]
+
+    mgr.edit_upsert_record("modem", "22.33.44", 1, True, [3, 0, 1], ("22.33.44", 1, False, 1))
+    mgr.edit_upsert_record("modem", "22.33.44", 0, True, [1, 53, 73], ("22.33.44", 0, False, 73))
+    mgr.edit_upsert_record("modem", "77.88.99", 2, False, [255, 28, 2])  # plain add, elsewhere
+    assert mgr.device_pending("modem") == 5
+    res = await mgr.write_device("modem")
+    assert res == {"name": "modem", "writes": 5, "expected": 5}
+    assert mgr.device_pending("modem") == 0
+    held = {(str(r.addr), r.group, r.controller, tuple(r.data)) for r in sim.modem_records}
+    assert held == {("22.33.44", 1, True, (3, 0, 1)), ("22.33.44", 0, True, (1, 53, 73)),
+                    ("22.33.44", 4, True, (3, 0, 4)), ("77.88.99", 2, False, (255, 28, 2))}
+    # controllers are written with the controller flag (bit 6), not 0xA2
+    assert all(r.flags & 0x40 for r in sim.modem_records if r.controller)
+
+
+async def test_hub_write_reports_what_did_not_land(manager, monkeypatch):
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.services import aldb_service
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    sim.modem_records.append(_ModemRecord(InsteonAddress("22.33.44"), 1, 0xA2, [0, 0, 1], False))
+    await mgr.read_device("modem")
+    mgr.edit_remove_record("modem", "22.33.44", 1, False)
+
+    async def drop(conn, msgs, **kw):  # the hub never answers
+        return 0
+    monkeypatch.setattr(aldb_service, "apply_modem_msgs", drop)
+    res = await mgr.write_device("modem")
+    assert res["writes"] == 0 and res["expected"] == 1
+    assert mgr.device_pending("modem") == 1

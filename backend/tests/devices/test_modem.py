@@ -108,3 +108,30 @@ def test_registry():
     assert registry.model_for_devcat(0x02) == "2477S"
     assert registry.model_for_devcat(0x03) == "2413U"
     assert registry.model_for_devcat(0xFF) is None
+
+
+def test_plan_write_rebuilds_an_address_group_with_a_removal():
+    m = Modem("m", "33.44.55")
+    m.db = DB()
+    m.db.add_record(LinkRecord(0, A("11.22.33"), 0xA2, 1, [255, 28, 1]))  # responder g1
+    m.db.add_record(LinkRecord(0, A("11.22.33"), 0xE2, 1, [0, 0, 1]))     # controller g1
+    m.db.add_record(LinkRecord(0, A("44.55.66"), 0xE2, 3, [0, 0, 3]))
+    ops = [("add", "11.22.33", 1, True, [3, 0, 1]),         # changed controller...
+           ("remove", "11.22.33", 1, False, [255, 28, 1]),  # ...and the responder goes
+           ("modify", "44.55.66", 3, True, [9, 9, 3]),
+           ("add", "77.88.99", 2, False, [255, 28, 2])]
+    working = [("11.22.33", 1, True, [3, 0, 1]), ("44.55.66", 3, True, [9, 9, 3]),
+               ("77.88.99", 2, False, [255, 28, 2])]
+    msgs = m.plan_write(ops, working)
+    seq = [(x.get_byte("controlCode"), x.get_byte("recordFlags"),
+            str(x.get_address("linkAddress")), x.get_byte("ALLLinkGroup"),
+            [x.get_byte(f"linkData{i}") for i in (1, 2, 3)]) for x in msgs]
+    assert seq == [
+        (0x80, 0x00, "11.22.33", 1, [0, 0, 0]),   # both records on (11.22.33, 1) deleted
+        (0x80, 0x00, "11.22.33", 1, [0, 0, 0]),
+        (0x40, 0xE2, "11.22.33", 1, [3, 0, 1]),   # the working one re-added, with its data
+        (0x40, 0xE2, "44.55.66", 3, [9, 9, 3]),
+        (0x41, 0xA2, "77.88.99", 2, [255, 28, 2]),
+    ]
+    # a removal the modem no longer holds: nothing to delete, nothing to re-add
+    assert m.plan_write([("remove", "aa.bb.cc", 5, True, [0, 0, 5])], []) == []

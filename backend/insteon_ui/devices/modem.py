@@ -126,6 +126,41 @@ class Modem(Device):
         records = self.db.find_active_records(search, True, False, False)
         return [self.delete_first_record_msg(r.addr, r.group) for r in records]
 
+    def plan_write(self, ops: list[tuple], working: list[tuple]) -> list[Msg]:
+        """0x6F messages that apply working-copy changes to the modem.
+
+        ``ops``: ``(action, addr, group, is_controller, data)`` with action
+        add / modify / remove. ``working``: every desired record
+        ``(addr, group, is_controller, data)``. ``self.db`` must be a fresh read.
+
+        The PLM's delete (0x80) removes the FIRST record matching (address, group),
+        whatever its role, so it cannot remove just the responder when a controller
+        with the same address and group exists (or is being added). For every
+        (address, group) with a removal, ALL its records are deleted (one 0x80 per
+        record the modem holds) and the working ones re-added. Every other add or
+        modify is a role-specific modify-first-or-add carrying the record's data.
+        """
+        def key(addr, group) -> tuple[str, int]:
+            return (str(InsteonAddress(addr)).upper(), group)
+
+        def put(addr, group, controller, data) -> Msg:
+            return (self.modify_first_controller_or_add_msg(addr, group, data) if controller
+                    else self.modify_first_responder_or_add_msg(addr, group, data))
+
+        rebuild = list(dict.fromkeys(key(a, g) for act, a, g, _c, _d in ops if act == "remove"))
+        held: dict[tuple[str, int], int] = {}
+        for r in self.db.get_active_records_as_array():
+            k = key(r.addr, r.group)
+            held[k] = held.get(k, 0) + 1
+        msgs: list[Msg] = []
+        for k in rebuild:
+            msgs += [self.delete_first_record_msg(k[0], k[1])] * held.get(k, 0)
+            msgs += [put(a, g, c, d) for a, g, c, d in working if key(a, g) == k]
+        rebuilt = set(rebuild)
+        msgs += [put(a, g, c, d) for act, a, g, c, d in ops
+                 if act != "remove" and key(a, g) not in rebuilt]
+        return msgs
+
     def plan_nuke(self) -> list[Msg]:
         """Delete every record currently in the modem DB."""
         return [self.delete_first_record_msg(r.addr, r.group)

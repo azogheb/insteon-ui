@@ -1195,23 +1195,25 @@ class InsteonManager:
         if isinstance(dev, Modem):
             await aldb_service.read_modem_db(conn, dev)
             self._autosnapshot({dev.name: dev.db})
-            for i, op in enumerate(ops):
-                link, act = op["link"], op["action"]
-                if act in ("add", "modify"):
-                    msg = (dev.add_controller_msg(link.addr, link.group) if link.controller
-                           else dev.add_responder_msg(link.addr, link.group, link.data))
-                else:
-                    msg = dev.delete_first_record_msg(link.addr, link.group)
-                written += await aldb_service.apply_modem_msgs(conn, [msg])
+            # Planned as a whole: the modem's delete can't target a role (see
+            # Modem.plan_write), so ops on one (address, group) can't run one by one.
+            msgs = dev.plan_write(
+                [(op["action"], op["link"].addr, op["link"].group, op["link"].controller,
+                  op["link"].data) for op in ops],
+                [(w.addr, w.group, w.controller, w.data) for w in self.working.get(name, [])])
+            for i, msg in enumerate(msgs):
+                await aldb_service.apply_modem_msgs(conn, [msg])
                 if on_progress:
-                    on_progress(i + 1, total)
+                    on_progress(round((i + 1) * total / len(msgs)), total)
             # Re-read the modem so the baseline reflects its ACTUAL state, not an
-            # optimistic copy of the working set.
+            # optimistic copy of the working set; what still differs stays pending,
+            # and only the changes that really landed count as written.
             await aldb_service.read_modem_db(conn, dev)
             self.raw_dbs[name] = dev.db
             self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
             self._save_raw_dbs()
-            return written
+            remaining = worktree.diff(self.working.get(name, []), self.baseline[name])
+            return max(0, total - len(remaining))
         # Remote device: writes need each record's real ALDB offset. Reuse the last
         # complete read (persisted across restarts) so we DON'T re-read ~50s every
         # write; only read now if we have no sane copy. (Caller runs us under

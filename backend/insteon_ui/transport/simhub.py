@@ -59,6 +59,9 @@ class SimulatedHub(IOStream):
         self.modem_addr = InsteonAddress(modem_addr)
         self.devices: dict[str, SimDevice] = {}
         self.modem_records: list[_ModemRecord] = []
+        #: positions freed by deletes; like a real PLM, the next add reuses the
+        #: lowest one, so a new record can sit BEFORE older ones with its address
+        self._free_slots: list[int] = []
         self._out = bytearray()
         self._reader = MsgReader(Direction.TO_MODEM)
         self._cursor = 0
@@ -261,14 +264,14 @@ class SimulatedHub(IOStream):
         addr = msg.get_address("linkAddress")
         data = [msg.get_byte(f"linkData{i}") for i in (1, 2, 3)]
         ack = 0x06
-        if control == 0x80:  # delete first matching (addr, group)
-            before = len(self.modem_records)
-            for r in list(self.modem_records):
-                if r.addr == addr and r.group == group:
-                    self.modem_records.remove(r)
-                    break
-            if len(self.modem_records) == before:
+        if control == 0x80:  # delete FIRST matching (addr, group), whatever its role
+            i = next((i for i, r in enumerate(self.modem_records)
+                      if r.addr == addr and r.group == group), None)
+            if i is None:
                 ack = 0x15
+            else:
+                del self.modem_records[i]
+                self._free_slots.append(i)
         else:  # 0x40 controller / 0x41 responder: modify-first-or-add
             controller = control == 0x40
             existing = next((r for r in self.modem_records
@@ -277,7 +280,13 @@ class SimulatedHub(IOStream):
             if existing is not None:
                 existing.flags, existing.data = flags, data
             else:
-                self.modem_records.append(_ModemRecord(addr, group, flags, data, controller))
+                rec = _ModemRecord(addr, group, flags, data, controller)
+                if self._free_slots:
+                    slot = min(self._free_slots)
+                    self._free_slots.remove(slot)
+                    self.modem_records.insert(min(slot, len(self.modem_records)), rec)
+                else:
+                    self.modem_records.append(rec)
         reply = make_message("ManageALLLinkRecordReply")
         reply.set_byte("controlCode", control)
         reply.set_byte("recordFlags", flags)
