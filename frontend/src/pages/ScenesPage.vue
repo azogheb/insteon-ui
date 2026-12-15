@@ -259,7 +259,7 @@ async function makeRunnable(s) {
 
 async function lightButtonToo(s) {
   const m = mirrorOf(s)
-  await runOps(planFollow(s, hubDevice.value, m.group))
+  await runOps(planFollow(s, hubDevice.value, m.group, m))
   $q.notify({ type: 'positive', message: `${s.controller}${s.button ? ` ${s.button}` : ''} now follows hub group ${m.group} — Sync to apply`, timeout: 2500 })
 }
 

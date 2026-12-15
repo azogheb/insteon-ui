@@ -272,13 +272,13 @@ class SimulatedHub(IOStream):
             else:
                 del self.modem_records[i]
                 self._free_slots.append(i)
-        else:  # 0x40 controller / 0x41 responder: modify-first-or-add
+        else:  # 0x40 controller / 0x41 responder: add
             controller = control == 0x40
             existing = next((r for r in self.modem_records
                              if r.addr == addr and r.group == group
                              and r.controller == controller), None)
             if existing is not None:
-                existing.flags, existing.data = flags, data
+                ack = 0x15  # like the real hub: an existing record is NAKed, not changed
             else:
                 rec = _ModemRecord(addr, group, flags, data, controller)
                 if self._free_slots:

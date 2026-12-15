@@ -133,12 +133,14 @@ class Modem(Device):
         add / modify / remove. ``working``: every desired record
         ``(addr, group, is_controller, data)``. ``self.db`` must be a fresh read.
 
-        The PLM's delete (0x80) removes the FIRST record matching (address, group),
-        whatever its role, so it cannot remove just the responder when a controller
-        with the same address and group exists (or is being added). For every
-        (address, group) with a removal, ALL its records are deleted (one 0x80 per
-        record the modem holds) and the working ones re-added. Every other add or
-        modify is a role-specific modify-first-or-add carrying the record's data.
+        Two hub facts shape this. The PLM's delete (0x80) removes the FIRST record
+        matching (address, group), whatever its role, so it can't remove just the
+        responder when a controller with the same address and group exists. And the
+        real hub NAKs 0x40/0x41 for a record that already exists (seen 2026-12-14),
+        so an existing record's data can't be changed in place. So for every
+        (address, group) with a removal OR a modification, ALL its records are
+        deleted (one 0x80 per record the modem holds) and the working ones re-added.
+        Plain adds are role-specific adds carrying the record's data.
         """
         def key(addr, group) -> tuple[str, int]:
             return (str(InsteonAddress(addr)).upper(), group)
@@ -147,7 +149,7 @@ class Modem(Device):
             return (self.modify_first_controller_or_add_msg(addr, group, data) if controller
                     else self.modify_first_responder_or_add_msg(addr, group, data))
 
-        rebuild = list(dict.fromkeys(key(a, g) for act, a, g, _c, _d in ops if act == "remove"))
+        rebuild = list(dict.fromkeys(key(a, g) for act, a, g, _c, _d in ops if act != "add"))
         held: dict[tuple[str, int], int] = {}
         for r in self.db.get_active_records_as_array():
             k = key(r.addr, r.group)
@@ -158,7 +160,7 @@ class Modem(Device):
             msgs += [put(a, g, c, d) for a, g, c, d in working if key(a, g) == k]
         rebuilt = set(rebuild)
         msgs += [put(a, g, c, d) for act, a, g, c, d in ops
-                 if act != "remove" and key(a, g) not in rebuilt]
+                 if act == "add" and key(a, g) not in rebuilt]
         return msgs
 
     def plan_nuke(self) -> list[Msg]:

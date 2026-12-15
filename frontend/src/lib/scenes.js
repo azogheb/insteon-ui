@@ -217,9 +217,13 @@ export function planMirror(scene, hub, hubGroup) {
 }
 
 // Add the original controller to an existing hub copy so its button follows.
-export function planFollow(scene, hub, hubGroup) {
+// `mirror` (the hub scene) tells whether the hub already holds its controller
+// record; an existing one is left alone — rewriting it with default data is a
+// pointless change the real hub refuses anyway.
+export function planFollow(scene, hub, hubGroup, mirror = null) {
+  const hasCtrl = !!mirror?.members.some((m) => m.addr === up(scene.controllerAddr) && m.ctrl)
   return [
-    ctrlOp(hub.name, scene.controllerAddr, hubGroup, defaultController(hubGroup)),
+    ...(hasCtrl ? [] : [ctrlOp(hub.name, scene.controllerAddr, hubGroup, defaultController(hubGroup))]),
     respOp(scene.controller, hub.address, hubGroup, followData(scene)),
   ]
 }

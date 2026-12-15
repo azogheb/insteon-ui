@@ -116,9 +116,9 @@ def test_plan_write_rebuilds_an_address_group_with_a_removal():
     m.db.add_record(LinkRecord(0, A("11.22.33"), 0xA2, 1, [255, 28, 1]))  # responder g1
     m.db.add_record(LinkRecord(0, A("11.22.33"), 0xE2, 1, [0, 0, 1]))     # controller g1
     m.db.add_record(LinkRecord(0, A("44.55.66"), 0xE2, 3, [0, 0, 3]))
-    ops = [("add", "11.22.33", 1, True, [3, 0, 1]),         # changed controller...
+    ops = [("modify", "11.22.33", 1, True, [3, 0, 1]),      # changed controller...
            ("remove", "11.22.33", 1, False, [255, 28, 1]),  # ...and the responder goes
-           ("modify", "44.55.66", 3, True, [9, 9, 3]),
+           ("modify", "44.55.66", 3, True, [9, 9, 3]),      # a modify alone rebuilds too
            ("add", "77.88.99", 2, False, [255, 28, 2])]
     working = [("11.22.33", 1, True, [3, 0, 1]), ("44.55.66", 3, True, [9, 9, 3]),
                ("77.88.99", 2, False, [255, 28, 2])]
@@ -130,6 +130,7 @@ def test_plan_write_rebuilds_an_address_group_with_a_removal():
         (0x80, 0x00, "11.22.33", 1, [0, 0, 0]),   # both records on (11.22.33, 1) deleted
         (0x80, 0x00, "11.22.33", 1, [0, 0, 0]),
         (0x40, 0xE2, "11.22.33", 1, [3, 0, 1]),   # the working one re-added, with its data
+        (0x80, 0x00, "44.55.66", 3, [0, 0, 0]),   # the hub NAKs an add over an existing record
         (0x40, 0xE2, "44.55.66", 3, [9, 9, 3]),
         (0x41, 0xA2, "77.88.99", 2, [255, 28, 2]),
     ]

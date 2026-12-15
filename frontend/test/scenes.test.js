@@ -172,6 +172,18 @@ describe('planners', () => {
     expect(planFollow(lampScene, devices[0], 9)[1]).toEqual(
       { op: 'upsert', device: 'lamp', address: '4C.07.49', group: 9, is_controller: false, data: [255, 28, 1] })
   })
+  it('follow keeps a controller record the hub already has (regression: phantom "modify")', () => {
+    const lampScene = deriveScenes({ ...ctx, aldbByName: { ...aldbByName,
+      lamp: { loaded: true, records: [...aldbByName.lamp.records, rec('33.33.33', 2, true)] },
+      fan: { loaded: true, records: [...aldbByName.fan.records, rec('22.22.22', 2, false)] } } })
+      .find((s) => s.controller === 'lamp' && s.group === 2)
+    // the hub copy already controls lamp (e.g. linked with the set button, data = device type bytes)
+    const mirror = { members: [{ addr: '22.22.22', ctrl: { data: [1, 66, 69] } }] }
+    expect(planFollow(lampScene, devices[0], 9, mirror)).toEqual([
+      { op: 'upsert', device: 'lamp', address: '4C.07.49', group: 9, is_controller: false, data: [255, 28, 1] }])
+    // without one, the controller record is added
+    expect(planFollow(lampScene, devices[0], 9, { members: [] })).toHaveLength(2)
+  })
 
   const kp = { name: 'kp', address: '11.11.11' }
   const m = (name, address, data = [255, 28, 1]) => ({ name, address, data })

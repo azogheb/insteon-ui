@@ -465,3 +465,23 @@ async def test_hub_write_reports_what_did_not_land(manager, monkeypatch):
     res = await mgr.write_device("modem")
     assert res["writes"] == 0 and res["expected"] == 1
     assert mgr.device_pending("modem") == 1
+
+
+async def test_hub_write_changes_data_of_an_existing_record(manager):
+    """Regression (2026-12-14): the real hub NAKs 0x40 for an existing controller
+    record, so a data change on the hub never landed. Both records on that address +
+    group are rebuilt, and the responder sharing them survives."""
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    kp = InsteonAddress("22.33.44")
+    sim.modem_records += [_ModemRecord(kp, 1, 0xA2, [0, 0, 0], False),
+                          _ModemRecord(kp, 1, 0xE2, [1, 66, 69], True)]
+    await mgr.read_device("modem")
+    mgr.edit_upsert_record("modem", "22.33.44", 1, True, [0, 0, 1])
+    assert mgr.device_pending("modem") == 1
+    res = await mgr.write_device("modem")
+    assert res["writes"] == 1 and mgr.device_pending("modem") == 0
+    held = {(r.group, r.controller, tuple(r.data)) for r in sim.modem_records}
+    assert held == {(1, False, (0, 0, 0)), (1, True, (0, 0, 1))}
