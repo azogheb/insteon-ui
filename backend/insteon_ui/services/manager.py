@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -566,9 +567,16 @@ class InsteonManager:
 
     @hub_op("long")
     async def restore_modem(self, filename: str) -> int:
-        """Rebuild the modem all-link DB from a backup (adds missing records)."""
+        """Rebuild the modem all-link DB from a backup (adds missing records).
+
+        ``filename`` comes from the URL: only a plain file name inside the backups
+        folder is accepted (FileNotFoundError otherwise -> 404)."""
         self._guard_writable()
-        dbs = store.load_backup(self._backup_dir() / filename)
+        base = os.path.realpath(self._backup_dir())
+        path = os.path.realpath(os.path.join(base, filename))
+        if not path.startswith(base + os.sep) or not os.path.isfile(path):
+            raise FileNotFoundError(f"no backup named {filename!r}")
+        dbs = store.load_backup(path)
         modem_db = dbs.get(self.modem.name)
         if modem_db is None:
             return 0

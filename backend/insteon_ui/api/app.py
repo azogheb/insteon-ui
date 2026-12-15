@@ -60,6 +60,11 @@ def create_app(manager: InsteonManager, *, connect_on_startup: bool = True,
 
     app.add_exception_handler(HubBusy, _busy)
 
+    async def _not_found(request: Request, exc: FileNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    app.add_exception_handler(FileNotFoundError, _not_found)
+
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         # Surface the real error to the UI (LAN single-user debug tool) instead of a
         # generic "Internal Server Error", and log it server-side with a traceback.
@@ -75,16 +80,21 @@ def create_app(manager: InsteonManager, *, connect_on_startup: bool = True,
 
 
 def _mount_spa(app: FastAPI, static_dir: str) -> None:
-    """Serve the built Quasar SPA, with client-side-routing fallback to index.html."""
-    root = Path(static_dir)
+    """Serve the built Quasar SPA, with client-side-routing fallback to index.html.
+
+    The catch-all path is untrusted: it is resolved and served only when it stays
+    inside the static root (before v0.4.3, ``/..%2f..%2fconfig/config.yaml`` read
+    any file, hub password included)."""
+    root = Path(os.path.realpath(static_dir))
+    root_prefix = str(root) + os.sep
     index = root / "index.html"
     if (root / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str):  # noqa: ANN202
-        candidate = root / full_path
-        if full_path and candidate.is_file():
+        candidate = os.path.realpath(os.path.join(root, full_path))
+        if full_path and candidate.startswith(root_prefix) and os.path.isfile(candidate):
             return FileResponse(candidate)
         return FileResponse(index)
 

@@ -411,8 +411,19 @@ const isLinked = (d) => linkedNames.value.has(d.name)
 // per-selected-device saved node layout (persisted so a redraw keeps the arrangement)
 // v2: the facing-column layout (v0.2.0) makes positions saved by v0.1.0 meaningless
 const LAYOUT_KEY = 'insteon-graph-layout-v2'
+const unsafeKey = (k) => k === '__proto__' || k === 'constructor' || k === 'prototype'
 function loadLayouts() {
-  try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') } catch { return {} }
+  // keyed by device names (user input): prototype-less objects, so a name like
+  // "__proto__" is just a key (CodeQL js/prototype-polluting-assignment)
+  const out = Object.create(null)
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}')
+    for (const [dev, nodes] of Object.entries(saved || {})) {
+      if (unsafeKey(dev) || !nodes || typeof nodes !== 'object') continue
+      out[dev] = Object.assign(Object.create(null), nodes)
+    }
+  } catch { /* corrupt storage: start empty */ }
+  return out
 }
 const layouts = ref(loadLayouts())
 const savedForSel = computed(() => layouts.value[selected.value] || {})
@@ -492,8 +503,12 @@ const legendOpen = ref(loadLegend())
 watch(legendOpen, (v) => { try { localStorage.setItem(LEGEND_KEY, v ? 'open' : 'closed') } catch { /* ignore */ } })
 function onNodeDragStop({ node }) {
   if (!selected.value || !node) return
-  const sel = layouts.value[selected.value] || (layouts.value[selected.value] = {})
-  sel[node.id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) }
+  const dev = selected.value
+  const id = node.id
+  if (dev === '__proto__' || dev === 'constructor' || dev === 'prototype'
+    || id === '__proto__' || id === 'constructor' || id === 'prototype') return
+  const sel = layouts.value[dev] || (layouts.value[dev] = Object.create(null))
+  sel[id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) }
   localStorage.setItem(LAYOUT_KEY, JSON.stringify(layouts.value))
   const { [node.id]: _done, ...rest } = dragPos.value
   dragPos.value = rest
