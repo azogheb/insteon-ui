@@ -28,8 +28,14 @@ from ..transport.eventbus import EventBus
 from ..transport.iostream import IOStream
 from . import aldb_service, control, discovery, store, worktree
 from .eventlog import EventLog
+from .hub_access import HubAccess, hub_op
 from .scenes import Scene
 from .worktree import LogicalLink
+
+
+def _busy_setting(name: str, field: str) -> dict:
+    """A device-setting read skipped because the hub is busy: value unknown."""
+    return {"name": name, "supported": True, field: None, "busy": True}
 
 
 class InsteonManager:
@@ -47,6 +53,7 @@ class InsteonManager:
         self.modem: Modem | None = None
         self.conn: HubConnection | None = None
         self._stream_factory = stream_factory
+        self.hub_access = HubAccess()  # one operation on the hub at a time
         self._poll_depth = 0        # nested _fast_poll count (reentrancy guard)
         self._poll_base: int = 0    # true configured poll rate, captured on outermost entry
         self._build_devices()
@@ -147,14 +154,17 @@ class InsteonManager:
         return self.conn
 
     # --- control ---------------------------------------------------------
+    @hub_op("action")
     async def device_on(self, name: str, level: int = 0xFF) -> bool:
         async with self._fast_poll():
             return await control.turn_on(self._require_conn(), self.get_device(name), level)
 
+    @hub_op("action")
     async def device_off(self, name: str) -> bool:
         async with self._fast_poll():
             return await control.turn_off(self._require_conn(), self.get_device(name))
 
+    @hub_op("action")
     async def beep(self, name: str) -> dict:
         """Make a device chirp — audible confirmation / "find this device" (ported
         from insteon-terminal). Retried + ACK-checked under fast poll so a lossy
@@ -172,6 +182,7 @@ class InsteonManager:
                     break
         return {"name": name, "sent": sent}
 
+    @hub_op("poll", fallback=lambda self, name, *a, **k: _busy_setting(name, "on"))
     async def get_key_beep(self, name: str) -> dict:
         """Read whether the device chirps on key press (bit 5 of operating flags).
         Best-effort: ``on`` is None if the device didn't answer."""
@@ -187,6 +198,7 @@ class InsteonManager:
         on = None if reply is None else bool(reply.get_byte("command2") & Light.KEY_BEEP_BIT)
         return {"name": name, "supported": True, "on": on}
 
+    @hub_op("action")
     async def set_key_beep(self, name: str, on: bool) -> dict:
         """Enable/disable beep-on-key-press on the device."""
         from ..devices.light import Light
@@ -198,6 +210,7 @@ class InsteonManager:
                 dev.set_key_beep_msg(on), aldb_service._is_ack_of_direct, timeout=3.0)
         return {"name": name, "on": on, "ok": ack is not None}
 
+    @hub_op("poll", fallback=lambda self, name, *a, **k: _busy_setting(name, "level"))
     async def get_led_brightness(self, name: str, timeout: float = 3.0) -> dict:
         """Read the status-LED / keypad backlight brightness (0-127) with the
         "extended get". ``level`` is None if the device didn't answer."""
@@ -225,6 +238,7 @@ class InsteonManager:
         return {"name": name, "supported": True, "level": level, "raw": raw,
                 "min": Light.LED_MIN, "max": Light.LED_MAX}
 
+    @hub_op("action")
     async def set_led_brightness(self, name: str, level: int, timeout: float = 3.0) -> dict:
         """Set the status-LED / keypad backlight brightness (0-127). Retried; ``ok``
         means the device acknowledged it."""
@@ -251,6 +265,7 @@ class InsteonManager:
         logger.info("LED brightness {} -> {}: {}", name, level, "ok" if ok else "no ack")
         return {"name": name, "level": level, "ok": ok}
 
+    @hub_op("action")
     async def start_linking(self, group: int = 1, mode: str = "controller") -> dict:
         """Put the hub/modem into all-linking mode. Then press the SET button on the
         device to (re)create a link — the reliable way to link an i2CS device that
@@ -269,6 +284,7 @@ class InsteonManager:
         ok = reply is not None and reply.get_byte("ACK/NACK") == 0x06
         return {"ok": ok, "group": group, "mode": mode}
 
+    @hub_op("long")
     async def remote_link(self, name: str, group: int = 1, reply_timeout: float = 8.0,
                           link_timeout: float = 25.0) -> dict:
         """Try to link a device to the hub WITHOUT its set button.
@@ -333,6 +349,7 @@ class InsteonManager:
         logger.info("remote link {}: {}", name, result)
         return result
 
+    @hub_op("action")
     async def cancel_linking(self) -> dict:
         """Take the hub/modem back out of all-linking mode."""
         if self.modem is None:
@@ -343,6 +360,7 @@ class InsteonManager:
                 lambda m: m.get_command_number() == 0x65, timeout=5.0)
         return {"ok": reply is not None and reply.get_byte("ACK/NACK") == 0x06}
 
+    @hub_op("poll")
     async def device_level(self, name: str) -> int | None:
         """Current on-level (0-255) of a light/switch/keypad, or None."""
         from ..devices.light import Light
@@ -352,13 +370,16 @@ class InsteonManager:
         async with self._fast_poll():
             return await control.get_level(self._require_conn(), dev)
 
+    @hub_op("action")
     async def scene_on(self, group: int) -> bool:
         return await control.scene_on(self._require_conn(), self.modem, group)
 
+    @hub_op("action")
     async def scene_off(self, group: int) -> bool:
         return await control.scene_off(self._require_conn(), self.modem, group)
 
     # --- ALDB ------------------------------------------------------------
+    @hub_op("long")
     async def read_aldb(self, name: str) -> DB:
         dev = self.get_device(name)
         conn = self._require_conn()
@@ -399,6 +420,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def link(self, controller: str, responder: str, group: int,
                    controller_data=None, responder_data=None) -> dict:
         self._guard_writable()
@@ -408,6 +430,7 @@ class InsteonManager:
         r = await self._add_side(resp, ctrl, group, False, responder_data)
         return {"controller_writes": c, "responder_writes": r}
 
+    @hub_op("long")
     async def set_link_level(self, responder: str, controller_address: str, group: int,
                              level: int, ramp: int = 28, button: int = 1) -> int:
         """Change the on-level/ramp of an existing responder record (no relink)."""
@@ -420,6 +443,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def remove_device_links(self, device: str, address: str) -> int:
         """Remove EVERY record for an address from a device's ALDB (both
         directions, all groups). Only touches ``device``'s own database, so it
@@ -439,6 +463,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def unlink(self, controller: str, responder: str, group: int) -> dict:
         self._guard_writable()
         ctrl = self.get_device(controller)
@@ -447,6 +472,7 @@ class InsteonManager:
         r = await self._remove_side(resp, ctrl, group, False)
         return {"controller_removes": c, "responder_removes": r}
 
+    @hub_op("long")
     async def remove_link_record(self, device: str, address: str, group: int,
                                  is_controller: bool) -> int:
         """Remove ONE record from a device's ALDB, keyed by address.
@@ -470,10 +496,12 @@ class InsteonManager:
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
     # --- discovery -------------------------------------------------------
+    @hub_op("long")
     async def discover(self) -> list[dict]:
         known = {str(d.address): name for name, d in self.devices.items()}
         return await discovery.discover(self._require_conn(), self.modem, known)
 
+    @hub_op("long")
     async def autodiscover(self) -> dict:
         """Walk the hub DB, identify each unknown device's type via the product
         catalog, and create a card for it (auto-named ``Unknown N``). Read-only
@@ -512,6 +540,7 @@ class InsteonManager:
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    @hub_op("long")
     async def snapshot(self) -> dict[str, DB]:
         """Read the modem ALDB fresh; include each device's last-read ALDB."""
         conn = self._require_conn()
@@ -524,6 +553,7 @@ class InsteonManager:
             dbs[name] = dev.db
         return dbs
 
+    @hub_op("long")
     async def create_backup(self, stamp: str) -> str:
         dbs = await self.snapshot()
         name = f"backup-{stamp}.yaml"
@@ -533,6 +563,7 @@ class InsteonManager:
     def list_backups(self) -> list[str]:
         return sorted(f.name for f in self._backup_dir().glob("*.yaml"))
 
+    @hub_op("long")
     async def restore_modem(self, filename: str) -> int:
         """Rebuild the modem all-link DB from a backup (adds missing records)."""
         self._guard_writable()
@@ -554,6 +585,7 @@ class InsteonManager:
         if self.config_path:
             self.config.to_yaml(self.config_path)
 
+    @hub_op("long")
     async def reconnect(self) -> None:
         if self.connected:
             await self.disconnect()
@@ -576,6 +608,7 @@ class InsteonManager:
             await self.reconnect()
         return hub.model_dump()
 
+    @hub_op("long")
     async def detect_modem_address(self) -> str | None:
         """Query the hub's PLM address (GetIMInfo) and store it as modem_address."""
         from ..protocol.address import InsteonAddress
@@ -638,6 +671,7 @@ class InsteonManager:
         self._resync_sim()
         self.save_config()
 
+    @hub_op("long")
     async def sync_devices(self, timeout: float = 3.0) -> dict:
         """Re-identify every configured device and prune the missing ones.
 
@@ -719,6 +753,7 @@ class InsteonManager:
         self.scenes = [s for s in self.scenes if s.name != name]
         store.save_scenes(self._scenes_path(), self.scenes)
 
+    @hub_op("long")
     async def apply_scene(self, name: str) -> dict:
         """Wire a scene up: modem controls the group, each member responds."""
         self._guard_writable()
@@ -898,6 +933,7 @@ class InsteonManager:
             return {"name": name, "links": len(self.working.get(name, [])),
                     "sane": False, "records": 0, "error": str(e)}
 
+    @hub_op("long")
     async def read_all(self, only: list[str] | None = None) -> dict:
         """Download device + modem ALDBs into the working copy + baseline.
 
@@ -924,6 +960,7 @@ class InsteonManager:
         self._save_worktree()
         return {"devices": results}
 
+    @hub_op("long")
     async def read_device(self, name: str) -> dict:
         """Re-read one device to completion, accumulating into the working copy.
         Publishes per-record progress with an ETA from the device's known size."""
@@ -939,6 +976,7 @@ class InsteonManager:
         self._save_worktree()
         return result
 
+    @hub_op("long")
     async def diagnose_device(self, name: str) -> dict:
         """Run a deep ALDB read diagnostic on one device, publishing live progress
         events (type='diagnose') so the UI can show activity instead of a blind
@@ -978,6 +1016,7 @@ class InsteonManager:
             "rows": [self._row_from_record(r) for r in recs],
         }
 
+    @hub_op("long")
     async def write_aldb_slots(self, name: str, slots: list[dict]) -> dict:
         """Write raw ALDB slot changes safely (interactive editor / compaction).
 
@@ -1140,6 +1179,7 @@ class InsteonManager:
         self._save_worktree()
         return {"discarded": discarded}
 
+    @hub_op("long")
     async def write_all(self) -> dict:
         """Push the working-copy changes to the devices (diff-driven).
 
@@ -1165,6 +1205,7 @@ class InsteonManager:
         self._save_worktree()
         return {"devices": summary}
 
+    @hub_op("long")
     async def write_device(self, name: str) -> dict:
         """Push just one device's pending changes to hardware (under _fast_poll,
         with per-record progress)."""

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
 from ..config import AppConfig
+from ..services.hub_access import HubBusy
 from ..services.manager import InsteonManager
 from .routes import router
 from .ws import ws_router
@@ -44,6 +45,11 @@ def create_app(manager: InsteonManager, *, connect_on_startup: bool = True,
         return JSONResponse(status_code=423, content={"detail": str(exc)})
 
     app.add_exception_handler(PermissionError, _locked)
+
+    async def _busy(request: Request, exc: HubBusy) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    app.add_exception_handler(HubBusy, _busy)
 
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         # Surface the real error to the UI (LAN single-user debug tool) instead of a
