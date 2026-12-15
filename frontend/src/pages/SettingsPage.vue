@@ -35,7 +35,8 @@
               <template v-if="hub.kind === 'hub2014'">
                 <q-input class="col-12" v-model.number="hub.poll_ms" type="number" outlined dense label="Poll interval (ms)" />
                 <q-input class="col-6" v-model="hub.user" outlined dense label="Hub login" />
-                <q-input class="col-6" v-model="hub.password" outlined dense label="Hub password"
+                <q-input class="col-6" v-model="hub.password" outlined dense label="Hub password" data-testid="hub-password"
+                         :placeholder="passwordSet ? 'stored, leave blank to keep' : ''" :stack-label="passwordSet"
                          :type="showPw ? 'text' : 'password'">
                   <template #append>
                     <q-icon :name="showPw ? 'visibility_off' : 'visibility'" class="cursor-pointer" @click="showPw = !showPw" />
@@ -93,6 +94,7 @@ const modemAddress = ref('—')
 const showPw = ref(false)
 const saving = ref(false)
 const detecting = ref(false)
+const passwordSet = ref(false)
 const backingUp = ref(false)
 const backups = ref([])
 
@@ -104,13 +106,19 @@ const hubKinds = [
 
 async function loadConfig() {
   const cfg = await api.getConfig()
-  Object.assign(hub, cfg.hub)
+  // the server never sends the stored password, only whether one is set
+  const { password_set: pwSet, ...rest } = cfg.hub || {}
+  Object.assign(hub, rest, { password: '' })
+  passwordSet.value = !!pwSet
   modemAddress.value = cfg.modem_address
 }
 async function save() {
   saving.value = true
   try {
-    await api.updateHub({ ...hub })
+    // a blank password field means "keep the stored one": don't send it
+    const { password, ...rest } = hub
+    await api.updateHub(password ? { ...rest, password } : rest)
+    if (password) { passwordSet.value = true; hub.password = '' }
     await store.refreshStatus()
     $q.notify({ type: 'positive', message: 'Saved to config.yaml & reconnected' })
   } catch (e) {

@@ -15,7 +15,8 @@ export const linkedName = (r) => nameByAddr[r.addr.toUpperCase()] || r.addr
 // changes); `overrides.sceneNames` sets the network scene names; requests are
 // recorded on `page.apiCalls` so tests can assert what was sent;
 // `overrides.ledBrightness[name]` is the level a device reports (unset: no answer);
-// `overrides.diff` is the pending-changes list (the Write dialog).
+// `overrides.diff` is the pending-changes list (the Write dialog);
+// `overrides.config` is GET /config (the Settings page).
 export async function mockApi(page, overrides = {}) {
   const aldb = { ...house.aldb, ...(overrides.aldb || {}) }
   page.apiCalls = page.apiCalls || []
@@ -42,6 +43,7 @@ export async function mockApi(page, overrides = {}) {
       return route.fulfill({ json: { connected: true, hub_kind: 'sim', devices: house.devices.length, read_only: true } })
     }
     if (path === '/devices') return route.fulfill({ json: house.devices })
+    if (path === '/config' && overrides.config) return route.fulfill({ json: overrides.config })
     if (path === '/aldb/diff') return route.fulfill({ json: overrides.diff || [] })
     if (path === '/scenes') return route.fulfill({ json: [] })
     if (path === '/scene-names') return route.fulfill({ json: overrides.sceneNames || {} })
