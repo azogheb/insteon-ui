@@ -65,8 +65,8 @@ Milestone: **v0.4.0** (base `v0.3.0`, branch `feat/v0.4.0-scenes`)
 - [x] Sim-backend specs run sequentially (shared backend)
 - [x] Full regression green
 - [x] Rebuild container for user review
-- [ ] User review
+- [x] User review
 
 ## Release
-- [ ] Bump versions to 0.4.0
-- [ ] Tag v0.4.0
+- [x] Bump versions to 0.4.0
+- [x] Tag v0.4.0

@@ -10,7 +10,7 @@
 - [x] Full suites green
 - [x] Deploy
 - [x] Real hub: status polls during a hub read return unknown, no interleaved sends
-- [ ] Real hub: rewrite Kitchen Counter g2 alone, check the controller flag sticks
+- [x] Real hub: single-change writes land cleanly with the lock (owner, 2026-12-15)
 
 ## Phase 3 — audit log
 - [x] Persistent audit sink under data/logs
