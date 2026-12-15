@@ -22,6 +22,7 @@ from ..devices import registry
 from ..devices.base import Device
 from ..devices.linkdb import DB, LinkRecord
 from ..devices.modem import Modem
+from ..logging_setup import audit
 from ..protocol.address import InsteonAddress
 from ..transport.connection import HubConnection
 from ..transport.eventbus import EventBus
@@ -1096,6 +1097,7 @@ class InsteonManager:
         raddr = str(self.get_device(responder).address)
         self._offline_add(controller, raddr, group, True, controller_data or [0, 0, group])
         self._offline_add(responder, caddr, group, False, responder_data or [255, 28, 1])
+        audit.info("EDIT link {} -> {} g{}", controller, responder, group)
         self._save_worktree()
 
     def edit_upsert_record(self, name: str, addr: str, group: int, controller: bool,
@@ -1123,6 +1125,8 @@ class InsteonManager:
                         f"{name} already has a {what} record for {addr.upper()} on group {group}")
                 self.working[name] = [link for link in links if link not in moving[:1]]
         self._offline_add(name, addr.upper(), group, controller, list(data))
+        audit.info("EDIT upsert {}: {} {} g{} data={} original={}", name,
+                   "ctrl" if controller else "resp", addr.upper(), group, list(data), original)
         self._save_worktree()
 
     def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool,
@@ -1131,11 +1135,14 @@ class InsteonManager:
         when ``button`` is None)."""
         self.working[name] = [link for link in self.working.get(name, [])
                               if not link.matches(addr, group, is_controller, button)]
+        audit.info("EDIT remove {}: {} {} g{} button={}", name,
+                   "ctrl" if is_controller else "resp", addr.upper(), group, button)
         self._save_worktree()
 
     def edit_remove_device(self, name: str, addr: str) -> None:
         self.working[name] = [link for link in self.working.get(name, [])
                               if link.addr.upper() != addr.upper()]
+        audit.info("EDIT remove-device {}: every record for {}", name, addr.upper())
         self._save_worktree()
 
     def edit_level(self, name: str, addr: str, group: int,
@@ -1143,6 +1150,8 @@ class InsteonManager:
         for link in self.working.get(name, []):
             if link.matches(addr, group, False, button):
                 link.data = [level, ramp, button]
+        audit.info("EDIT level {}: {} g{} button={} -> {} ramp {}", name, addr.upper(), group,
+                   button, level, ramp)
         self._save_worktree()
 
     def diff(self) -> list[dict]:
@@ -1167,6 +1176,7 @@ class InsteonManager:
         self.get_device(name)
         discarded = self.device_pending(name)
         self.working[name] = self._copy_links(self.baseline.get(name, []))
+        audit.info("EDIT revert {}: {} change(s) discarded", name, discarded)
         self._save_worktree()
         return {"name": name, "discarded": discarded, "pending": 0}
 
@@ -1176,6 +1186,7 @@ class InsteonManager:
         discarded = len(self.diff())
         for name in self.devices:
             self.working[name] = self._copy_links(self.baseline.get(name, []))
+        audit.info("EDIT revert-all: {} change(s) discarded", discarded)
         self._save_worktree()
         return {"discarded": discarded}
 
@@ -1200,6 +1211,8 @@ class InsteonManager:
                     name, on_progress=lambda i, _t, _b=done, _n=name:
                         self._publish_progress("write", _b + i, grand_total, _n, start))
                 summary.append({"name": name, "writes": n, "expected": pending[name]})
+                audit.info("WRITE {}: {}/{} applied, {} still pending", name, n, pending[name],
+                           self.device_pending(name))
                 done += pending[name]
         self._publish_progress("write", grand_total, grand_total, None, start)
         self._save_worktree()
@@ -1219,6 +1232,8 @@ class InsteonManager:
                 name, on_progress=lambda i, _t: self._publish_progress(
                     "write", i, max(expected, 1), name, start))
         self._publish_progress("write", max(expected, 1), max(expected, 1), None, start)
+        audit.info("WRITE {}: {}/{} applied, {} still pending", name, n, expected,
+                   self.device_pending(name))
         self._save_worktree()
         return {"name": name, "writes": n, "expected": expected}
 

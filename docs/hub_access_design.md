@@ -56,11 +56,33 @@ Decisions:
 - The label of the running operation is kept so the 409 can say what is
   running (e.g. "write HUB").
 
+## Audit log
+
+The 2026-12-14 investigation was limited by evidence: container logs are lost on
+every redeploy, and the working-copy edits that started the cascade ("I don't
+recall configuring it") weren't recorded anywhere. So there is a separate,
+persistent audit log, **`<data_dir>/logs/hub-audit.log`**: 20 MB files, 10 kept,
+UTC timestamps, always written whatever `log_level` is. It records:
+
+- every hub operation: `BEGIN <op>` / `END <op> (<s>)`, plus refused ones
+  (`BUSY <op> — <running> is running`), from `HubAccess`;
+- every message sent to and received from the hub (`TX`/`RX`, full decode with
+  raw hex) and decode errors, from `HubConnection`;
+- every working-copy edit (`EDIT upsert|remove|remove-device|level|link|revert`,
+  with device, key and data), and every write result (`WRITE <device>: n/m`).
+
+Rejected: putting the audit trail in the stderr/DEBUG log. DEBUG is too noisy to
+leave on, and it dies with the container. Rejected: a database. A greppable text
+file is enough for post-mortems.
+
 ## Files touched
 
 - `backend/insteon_ui/services/hub_access.py` (new)
 - `backend/insteon_ui/services/manager.py`: decorators on the hub methods
 - `backend/insteon_ui/api/app.py`: `HubBusy` → 409
+- `backend/insteon_ui/logging_setup.py`: `audit` logger + `add_audit_sink`;
+  `server.py` adds the sink under `data_dir`
+- `backend/insteon_ui/transport/connection.py`: TX/RX audit lines
 - Tests: `tests/services/test_hub_access.py` covers re-entrancy, the three
   modes, an action during a long op → busy, and a poll during a long op →
   `None` without sending anything.

@@ -11,3 +11,8 @@
 - [x] Deploy
 - [x] Real hub: status polls during a hub read return unknown, no interleaved sends
 - [ ] Real hub: rewrite Kitchen Counter g2 alone, check the controller flag sticks
+
+## Phase 3 — audit log
+- [x] Persistent audit sink under data/logs
+- [x] Audit hub ops, TX/RX, working-copy edits, write results
+- [x] Test + deploy, confirm the file fills on the real hub

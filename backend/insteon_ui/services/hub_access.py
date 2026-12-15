@@ -18,10 +18,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import time
 from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
+
+from ..logging_setup import audit
 
 ACTION_WAIT = 10.0
 
@@ -59,21 +62,37 @@ class HubAccess:
             finally:
                 self._depth -= 1
             return
-        if wait is None:
-            await self._lock.acquire()
-        elif wait <= 0:
-            if self._lock.locked():
-                raise HubBusy(self.running)
-            await self._lock.acquire()
-        else:
-            try:
-                await asyncio.wait_for(self._lock.acquire(), wait)
-            except TimeoutError:
-                raise HubBusy(self.running) from None
+        try:
+            if wait is None:
+                await self._lock.acquire()
+            elif wait <= 0:
+                if self._lock.locked():
+                    raise HubBusy(self.running)
+                await self._lock.acquire()
+            else:
+                try:
+                    await asyncio.wait_for(self._lock.acquire(), wait)
+                except TimeoutError:
+                    raise HubBusy(self.running) from None
+        except HubBusy:
+            audit.info("BUSY {} — {} is running", label, self.running)
+            raise
         self._owner, self._depth, self.running = task, 1, label
+        audit.info("BEGIN {}", label)
+        start = time.monotonic()
+        failed = None
         try:
             yield
+        except BaseException as e:
+            failed = e
+            raise
         finally:
+            took = time.monotonic() - start
+            if failed is None:
+                audit.info("END {} ({:.1f}s)", label, took)
+            else:
+                audit.warning("END {} ({:.1f}s) FAILED {}: {}", label, took,
+                              type(failed).__name__, failed)
             self._owner, self._depth, self.running = None, 0, None
             self._lock.release()
 

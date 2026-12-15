@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from loguru import logger
 
+from ..logging_setup import audit
 from ..protocol.datatype import DataType
 from ..protocol.field import Field
 from ..protocol.message import Direction, Msg
@@ -87,6 +88,7 @@ class HubConnection:
             if not data:
                 break
             logger.opt(lazy=True).debug("RX bytes: {b}", b=lambda d=data: d.hex(" "))
+            audit.debug("RX bytes {}", data.hex(" "))
             self._reader.add_data(data)
             while True:
                 try:
@@ -94,10 +96,12 @@ class HubConnection:
                 except DecodeError as e:
                     logger.opt(lazy=True).debug(
                         "RX decode error (resyncing): {e}", e=lambda err=e: str(err))
+                    audit.warning("RX decode error (resyncing): {}", e)
                     continue
                 if msg is None:
                     break
                 logger.opt(lazy=True).debug("RX {m}", m=lambda mm=msg: _describe(mm))
+                audit.info("RX {}", _describe(msg))
                 self._dispatch(msg)
 
     def _dispatch(self, msg: Msg) -> None:
@@ -106,6 +110,7 @@ class HubConnection:
 
     async def send(self, msg: Msg) -> None:
         logger.opt(lazy=True).debug("TX {m}", m=lambda: _describe(msg))
+        audit.info("TX {}", _describe(msg))
         if self.on_send is not None:
             self.on_send(msg)
         await self.stream.write(bytes(msg.data))

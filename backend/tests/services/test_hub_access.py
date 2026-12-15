@@ -136,3 +136,78 @@ def test_busy_maps_to_409(tmp_path):
     with TestClient(create_app(mgr)) as c:
         r = c.post("/api/devices/lamp/on", json={"level": 255})
         assert r.status_code == 409 and "write HUB" in r.json()["detail"]
+
+
+async def test_audit_log_records_ops_traffic_edits_and_writes(manager, tmp_path):
+    """docs/hub_access_design.md, audit log: one persistent file holds what the
+    2026-12-14 investigation lacked."""
+    from loguru import logger
+
+    from insteon_ui.logging_setup import add_audit_sink, audit
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.transport.simhub import _ModemRecord
+    path = tmp_path / "logs" / "hub-audit.log"
+    sink = add_audit_sink(str(path), enqueue=False)
+    try:
+        logger.info("not an audit line")
+        mgr, sim = manager
+        mgr.read_only = False
+        sim.modem_records.append(
+            _ModemRecord(InsteonAddress("22.33.44"), 1, 0xA2, [0, 0, 0], False))
+        await mgr.read_device("modem")
+        mgr.edit_upsert_record("modem", "22.33.44", 1, True, [0, 0, 1])
+        mgr.edit_remove_record("modem", "22.33.44", 1, False)
+        mgr.edit_level("lamp", "11.11.11", 1, 128, 28, 1)
+        mgr.edit_link("lamp", "fan", 3)
+        mgr.edit_remove_device("fan", "22.33.44")
+        mgr.revert_device("fan")
+        mgr.revert_all()
+        mgr.edit_upsert_record("modem", "22.33.44", 1, True, [0, 0, 1])
+        await mgr.write_device("modem")
+        mgr.edit_link("lamp", "fan", 4)
+        await mgr.write_all()
+        with pytest.raises(ValueError):
+            await mgr.set_led_brightness("lamp", 999)  # a failing op is audited too
+        audit.info("marker")
+    finally:
+        logger.remove(sink)
+    text = path.read_text()
+    for needle in ("BEGIN read_device modem", "END read_device modem",
+                   "TX GetFirstALLLinkRecord", "RX ALLLinkRecordResponse", "RX bytes 02 ",
+                   "EDIT upsert modem: ctrl 22.33.44 g1 data=[0, 0, 1]",
+                   "EDIT remove modem: resp 22.33.44 g1", "EDIT level lamp",
+                   "EDIT link lamp -> fan g3",
+                   "EDIT remove-device fan", "EDIT revert fan", "EDIT revert-all",
+                   "BEGIN write_device modem", "TX ManageALLLinkRecord",
+                   "WRITE modem: 1/1 applied, 0 still pending", "WRITE lamp:",
+                   "FAILED ValueError", "marker"):
+        assert needle in text, needle
+    assert "not an audit line" not in text
+    import re
+    assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}Z ", text)  # UTC stamp
+
+
+async def test_busy_is_audited(tmp_path):
+    from loguru import logger
+
+    from insteon_ui.logging_setup import add_audit_sink
+    path = tmp_path / "a.log"
+    sink = add_audit_sink(str(path), enqueue=False)
+    try:
+        a = HubAccess()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def long_op():
+            async with a.hold("write HUB"):
+                started.set()
+                await release.wait()
+        t = asyncio.create_task(long_op())
+        await started.wait()
+        with pytest.raises(HubBusy):
+            async with a.hold("device_level lamp", wait=0):
+                pass
+        release.set()
+        await t
+    finally:
+        logger.remove(sink)
+    assert "BUSY device_level lamp — write HUB is running" in path.read_text()
