@@ -34,6 +34,21 @@ export function pctToLevel(p) {
   return Math.round((p / 100) * 255)
 }
 
+// LED brightness (status LEDs / keypad backlight): the device scale 0..127 shown
+// linearly as 0..100 %. See docs/device_settings_design.md.
+export const LED_MIN = 0
+export const LED_MAX = 0x7f
+export function ledToPct(v) {
+  return Math.round((Math.min(LED_MAX, Math.max(LED_MIN, v)) * 100) / LED_MAX)
+}
+export function pctToLed(p) {
+  return Math.round((Math.min(100, Math.max(0, p)) * LED_MAX) / 100)
+}
+// models with LEDs whose brightness can be set (switches, dimmers, keypads)
+export function hasLeds(model) {
+  return ['2477D', '2477S', '2487S'].includes(model)
+}
+
 // data3 (button / local component) — mostly relevant for keypads.
 export const BUTTONS = [
   { label: 'Load / main', value: 1 },

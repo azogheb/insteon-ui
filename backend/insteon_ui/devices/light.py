@@ -60,5 +60,24 @@ class Light(Device):
     def get_ext_status_msg(self) -> Msg:
         return self._ext(0x2E, 0x00, [0, 0, 0])
 
+    #: LED brightness range. The dev notes say 0x11-0x7F, but real devices hold
+    #: lower values (0x00, 0x03 seen on this network), so the whole 0-0x7F is allowed.
+    LED_MIN = 0x00
+    LED_MAX = 0x7F
+
     def set_led_brightness_msg(self, level: int) -> Msg:
+        """Extended set (0x2E, D2=0x07): status-LED / keypad backlight brightness."""
         return self._ext(0x2E, 0x00, [0x01, 0x07, level])
+
+    @staticmethod
+    def parse_ext_status(msg: Msg) -> dict | None:
+        """Decode an "extended get" reply (0x51, cmd1 0x2E, D2 = 0x01), else None.
+
+        D7 = ramp rate, D8 = on-level, D9 = LED brightness."""
+        if (msg.get_command_number() != 0x51 or msg.get_byte("command1") != 0x2E
+                or msg.get_byte("userData2") != 0x01):
+            return None
+        return {"ramp_rate": msg.get_byte("userData7"),
+                "on_level": msg.get_byte("userData8"),
+                "led_brightness": msg.get_byte("userData9"),
+                "raw": [msg.get_byte(f"userData{i}") for i in range(1, 15)]}

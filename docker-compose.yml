@@ -1,5 +1,9 @@
 services:
   insteon-ui:
+    # From a checkout this builds locally (`docker compose up -d --build`) and tags
+    # the result with the published name. Without the source, delete `build:` and
+    # `docker compose pull` the multi-arch image (amd64 + arm64) instead.
+    image: ghcr.io/bartei/insteon-ui:latest
     build: .
     container_name: insteon-ui
     ports:

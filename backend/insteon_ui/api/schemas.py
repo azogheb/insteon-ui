@@ -62,6 +62,11 @@ class KeyBeepUpdate(BaseModel):
     on: bool
 
 
+class LedBrightnessUpdate(BaseModel):
+    #: device scale 0-0x7F (see Light.LED_MIN)
+    level: int = Field(ge=0x00, le=0x7F)
+
+
 class LinkingStart(BaseModel):
     group: int = 1
     mode: str = "controller"  # controller | responder | auto
@@ -98,6 +103,8 @@ class RecordRemove(BaseModel):
     address: str
     group: int
     is_controller: bool
+    #: responders: only this button's record (data3); None = every button
+    button: int | None = Field(default=None, ge=0, le=255)
 
 
 ADDRESS_PATTERN = r"^[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}$"
@@ -107,6 +114,8 @@ class RecordKey(BaseModel):
     address: str = Field(pattern=ADDRESS_PATTERN)
     group: int = Field(ge=0, le=255)
     is_controller: bool
+    #: responders: which button's record (data3); None = the first match
+    button: int | None = Field(default=None, ge=0, le=255)
 
 
 class RecordUpsert(BaseModel):
@@ -172,3 +181,14 @@ class HubUpdate(BaseModel):
 class ActionResult(BaseModel):
     ok: bool
     detail: dict = Field(default_factory=dict)
+
+
+SCENE_KEY_PATTERN = r"^[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{2}\|[0-9]{1,3}$"
+
+
+class SceneNameIn(BaseModel):
+    name: str = Field(default="", max_length=80)
+
+
+class RemoteLinkRequest(BaseModel):
+    group: int = Field(default=1, ge=0, le=255)

@@ -412,3 +412,107 @@ def test_make_stream_selection():
     msim = InsteonManager(AppConfig(hub=HubConfig(kind="sim")))
     with pytest.raises(ValueError):
         msim._make_stream()
+
+
+async def test_hub_write_flips_a_record_role(manager):
+    """Regression (2026-12-14): editing a hub record from responder to controller
+    (same address + group) never reached the hub. The PLM's delete removes the FIRST
+    record matching (address, group) whatever its role, and the hub reuses freed
+    slots, so "add controller, then delete responder" deleted the new controller."""
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    lamp, fan = InsteonAddress("22.33.44"), InsteonAddress("55.66.77")
+    sim.modem_records += [
+        _ModemRecord(fan, 9, 0xE2, [0, 0, 9], True),           # removed first -> frees slot 0
+        _ModemRecord(lamp, 1, 0xA2, [255, 28, 1], False),      # flipped to controller
+        _ModemRecord(lamp, 0, 0xA2, [1, 53, 73], False),       # flipped, data kept
+        _ModemRecord(lamp, 4, 0xE2, [3, 0, 4], True),          # untouched
+    ]
+    await mgr.read_device("modem")
+    mgr.edit_remove_record("modem", "55.66.77", 9, True)
+    assert (await mgr.write_device("modem"))["writes"] == 1
+    assert sim._free_slots == [0]
+
+    mgr.edit_upsert_record("modem", "22.33.44", 1, True, [3, 0, 1], ("22.33.44", 1, False, 1))
+    mgr.edit_upsert_record("modem", "22.33.44", 0, True, [1, 53, 73], ("22.33.44", 0, False, 73))
+    mgr.edit_upsert_record("modem", "77.88.99", 2, False, [255, 28, 2])  # plain add, elsewhere
+    assert mgr.device_pending("modem") == 5
+    res = await mgr.write_device("modem")
+    assert res == {"name": "modem", "writes": 5, "expected": 5}
+    assert mgr.device_pending("modem") == 0
+    held = {(str(r.addr), r.group, r.controller, tuple(r.data)) for r in sim.modem_records}
+    assert held == {("22.33.44", 1, True, (3, 0, 1)), ("22.33.44", 0, True, (1, 53, 73)),
+                    ("22.33.44", 4, True, (3, 0, 4)), ("77.88.99", 2, False, (255, 28, 2))}
+    # controllers are written with the controller flag (bit 6), not 0xA2
+    assert all(r.flags & 0x40 for r in sim.modem_records if r.controller)
+
+
+async def test_hub_write_reports_what_did_not_land(manager, monkeypatch):
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.services import aldb_service
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    sim.modem_records.append(_ModemRecord(InsteonAddress("22.33.44"), 1, 0xA2, [0, 0, 1], False))
+    await mgr.read_device("modem")
+    mgr.edit_remove_record("modem", "22.33.44", 1, False)
+
+    async def drop(conn, msgs, **kw):  # the hub never answers
+        return 0
+    monkeypatch.setattr(aldb_service, "apply_modem_msgs", drop)
+    res = await mgr.write_device("modem")
+    assert res["writes"] == 0 and res["expected"] == 1
+    assert mgr.device_pending("modem") == 1
+
+
+async def test_hub_write_changes_data_of_an_existing_record(manager):
+    """Regression (2026-12-14): the real hub NAKs 0x40 for an existing controller
+    record, so a data change on the hub never landed. Both records on that address +
+    group are rebuilt, and the responder sharing them survives."""
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.transport.simhub import _ModemRecord
+    mgr, sim = manager
+    mgr.read_only = False
+    kp = InsteonAddress("22.33.44")
+    sim.modem_records += [_ModemRecord(kp, 1, 0xA2, [0, 0, 0], False),
+                          _ModemRecord(kp, 1, 0xE2, [1, 66, 69], True)]
+    await mgr.read_device("modem")
+    mgr.edit_upsert_record("modem", "22.33.44", 1, True, [0, 0, 1])
+    assert mgr.device_pending("modem") == 1
+    res = await mgr.write_device("modem")
+    assert res["writes"] == 1 and mgr.device_pending("modem") == 0
+    held = {(r.group, r.controller, tuple(r.data)) for r in sim.modem_records}
+    assert held == {(1, False, (0, 0, 0)), (1, True, (0, 0, 1))}
+
+
+async def test_modem_read_waits_for_two_agreeing_walks():
+    """Regression (2026-12-14): a hub walk interleaved with status polls came back
+    garbled and became the baseline, turning 3 pending changes into 9."""
+    from insteon_ui.devices.linkdb import DB, LinkRecord
+    from insteon_ui.devices.modem import Modem
+    from insteon_ui.protocol.address import InsteonAddress
+    from insteon_ui.services import aldb_service
+
+    def db(*groups):
+        d = DB()
+        for g in groups:
+            d.add_record(LinkRecord(0, InsteonAddress("11.22.33"), 0xE2, g, [0, 0, g]))
+        return d
+
+    walks = [db(1, 2), db(1, 3), db(1, 2), db(1, 2)]   # garbled, garbled, then agreeing
+    calls = []
+
+    async def fake_read(conn, modem):
+        calls.append(1)
+        return walks[len(calls) - 1]
+    got = await aldb_service.read_modem_db_stable(None, Modem("m", "33.44.55"), read=fake_read)
+    assert len(calls) == 4 and [r.group for r in got.get_records_as_array()] == [1, 2]
+
+    # never agreeing: give up after `attempts` and use the last walk
+    walks[:] = [db(1), db(2), db(3)]
+    calls.clear()
+    got = await aldb_service.read_modem_db_stable(None, Modem("m", "33.44.55"), attempts=3,
+                                                  read=fake_read)
+    assert len(calls) == 3 and [r.group for r in got.get_records_as_array()] == [3]

@@ -23,6 +23,10 @@
         <div class="row q-gutter-xs items-center no-wrap">
           <q-chip v-if="summary.pending" dense color="amber-2" text-color="amber-10" icon="edit_note">{{ summary.pending }} unsynced</q-chip>
           <q-chip v-if="summary.incomplete" dense color="orange-2" text-color="orange-10" icon="warning">incomplete read</q-chip>
+          <q-chip v-if="summary.hubIssues" dense clickable color="red-1" text-color="red-9" icon="router" data-testid="detail-hub-chip"
+                  @click="$router.push({ name: 'hub' })">
+            hub: {{ summary.hubIssues }} issue(s)<q-tooltip>Open Hub check to see and fix them</q-tooltip>
+          </q-chip>
           <q-chip v-if="summary.noHubLink" dense color="amber-1" text-color="amber-10" icon="link_off">
             no hub link
             <q-tooltip>This device's link database has no record for the hub, so the hub can't hear it.</q-tooltip>
@@ -31,6 +35,43 @@
                  :to="{ name: 'links', query: { device: device.name } }" data-testid="open-graph" />
         </div>
       </div>
+
+      <!-- device settings: live on the device, not part of the offline working copy -->
+      <q-card v-if="settingsSupported" flat bordered class="q-mb-md" data-testid="device-settings">
+        <q-card-section class="row items-center q-col-gutter-md q-py-sm">
+          <div class="col-12 col-md-auto text-subtitle2 row items-center no-wrap">
+            <q-icon name="tune" size="20px" color="grey-7" class="q-mr-xs" />Device settings
+          </div>
+          <div class="col-12 col-sm" style="min-width: 220px">
+            <div class="row items-center text-caption no-wrap">
+              <q-icon name="light_mode" size="16px" color="amber-8" class="q-mr-xs" />
+              <span>{{ isKeypad(device.model) ? 'Button backlight' : 'Status LED' }} brightness</span>
+              <q-space />
+              <b v-if="led.known" data-testid="led-value">{{ led.pct }}%</b>
+              <span v-else class="text-grey-6" data-testid="led-value">{{ led.loading ? 'reading…' : 'unknown' }}</span>
+              <q-spinner v-if="led.saving" size="14px" color="primary" class="q-ml-xs" />
+            </div>
+            <q-slider v-model="led.pct" :min="0" :max="100" dense color="amber-8" label :label-value="`${led.pct}%`"
+                      :disable="led.loading || led.saving" data-testid="led-slider" @change="saveLed" />
+          </div>
+          <div class="col-12 col-sm-auto">
+            <q-toggle :model-value="keyBeep.on" dense color="deep-orange" :disable="keyBeep.loading || keyBeep.saving"
+                      data-testid="keybeep-toggle" @update:model-value="saveKeyBeep">
+              Beep on key press
+              <span class="text-caption text-grey-6">({{ keyBeep.loading ? 'reading…' : keyBeep.known ? (keyBeep.on ? 'on' : 'off') : 'unknown' }})</span>
+            </q-toggle>
+          </div>
+          <div class="col-auto">
+            <q-btn flat round dense icon="refresh" color="grey-7" :loading="led.loading || keyBeep.loading"
+                   data-testid="settings-refresh" @click="loadSettings">
+              <q-tooltip>Read the settings from the device again</q-tooltip>
+            </q-btn>
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none text-caption text-grey-6">
+          Applied to the device immediately (not part of Sync).
+        </q-card-section>
+      </q-card>
 
       <q-banner v-if="!summary.loaded" rounded class="bg-blue-1 text-blue-10 q-mb-md">
         <template #avatar><q-icon name="cloud_download" color="blue-8" /></template>
@@ -185,7 +226,7 @@
       </template>
 
       <RecordDialog v-model="dialog.open" :mode="dialog.mode" :device="dialog.device" :initial="dialog.initial"
-                    :devices="store.devices" :scenes-by-group="ctx.scenesByGroup" :partner-for="partnerForDialog"
+                    :devices="store.devices" :scene-names="ctx.sceneNames" :partner-for="partnerForDialog"
                     :on-save="saveRecord" />
     </template>
   </q-page>
@@ -196,7 +237,7 @@ import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { exportFile, useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
-import { deviceIcon } from '@/lib/insteon'
+import { deviceIcon, isKeypad, hasLeds, ledToPct, pctToLed } from '@/lib/insteon'
 import { linkRows, deviceSummary, filterRows, partners, rowsToCsv, partnerOf } from '@/lib/links'
 import RecordDialog from '@/components/RecordDialog.vue'
 
@@ -210,7 +251,7 @@ const isHubDevice = computed(() => ['2413U', '2448A7', 'modem'].includes(device.
 const ctx = computed(() => ({
   devices: store.devices,
   aldbByName: store.aldbCache,
-  scenesByGroup: Object.fromEntries((Array.isArray(store.scenes) ? store.scenes : []).map((s) => [s.group, s.name])),
+  sceneNames: store.sceneNames || {},
 }))
 const rows = computed(() => linkRows(name.value, ctx.value))
 const summary = computed(() => deviceSummary(name.value, ctx.value))
@@ -234,7 +275,7 @@ const tiles = computed(() => [
   { key: 'links', label: 'Links', value: summary.value.links, hint: 'records in this device', tone: 'plain' },
   { key: 'controls', label: 'Controls', value: summary.value.controls, hint: 'devices it controls', tone: 'plain' },
   { key: 'controlledBy', label: 'Controlled by', value: summary.value.controlledBy, hint: 'devices controlling it', tone: 'plain' },
-  { key: 'oneSided', label: 'One-sided', value: summary.value.oneSided, hint: 'missing the other end', tone: 'warn' },
+  { key: 'oneSided', label: 'One-sided', value: summary.value.oneSided, hint: 'device links missing the other end', tone: 'warn' },
   { key: 'pending', label: 'Unsynced', value: summary.value.pending, hint: 'changes not written yet', tone: 'warn' },
 ])
 function applyTile(key) {
@@ -242,7 +283,7 @@ function applyTile(key) {
   activeTile.value = key
   if (key === 'controls') filters.direction = 'ctrl'
   if (key === 'controlledBy') filters.direction = 'resp'
-  if (key === 'oneSided') filters.oneSidedOnly = true
+  if (key === 'oneSided') { filters.oneSidedOnly = true; filters.hideHub = true } // hub: see Hub check
   if (key === 'pending') filters.pendingOnly = true
 }
 
@@ -267,7 +308,11 @@ function exportCsv() {
 const dialog = reactive({ open: false, mode: 'add', device: '', initial: null })
 const syncing = ref(false)
 const reverting = ref(false)
-const keyOf = (row) => ({ address: row.otherAddr.toUpperCase(), group: row.group, is_controller: row.controller })
+// a responder record's identity includes its button (data3): keypads hold one per button
+const keyOf = (row) => ({ address: row.otherAddr.toUpperCase(), group: row.group, is_controller: row.controller,
+  ...(row.controller ? {} : { button: row.record.data[2] }) })
+const partnerKey = (p) => ({ device: p.device, address: p.address, group: p.group, is_controller: p.is_controller,
+  ...(p.is_controller ? {} : { button: p.data[2] }) })
 const partnerForDialog = (key) => partnerOf(dialog.device, key, ctx.value)
 
 function openAdd() {
@@ -299,7 +344,7 @@ async function saveRecord({ record, original, partner }) {
     const next = partnerOf(dev, record, ctx.value)
     if (dialog.mode === 'edit' && oldPartner?.exists) {
       // move the existing partner to the new key, keeping its data
-      await store.removeLinkRecord({ device: oldPartner.device, address: oldPartner.address, group: oldPartner.group, is_controller: oldPartner.is_controller })
+      await store.removeLinkRecord(partnerKey(oldPartner))
       if (next) await store.upsertRecord({ device: next.device, address: next.address, group: next.group, is_controller: next.is_controller, data: oldPartner.data })
       touched.push(oldPartner.device)
     } else if (next && !next.exists) {
@@ -323,7 +368,7 @@ function deleteRow(row) {
   }).onOk(async (opts) => {
     await store.removeLinkRecord({ device: name.value, ...key })
     if (p?.exists && Array.isArray(opts) && opts.includes('partner')) {
-      await store.removeLinkRecord({ device: p.device, address: p.address, group: p.group, is_controller: p.is_controller })
+      await store.removeLinkRecord(partnerKey(p))
     }
     await reload(name.value, p?.device)
     $q.notify({ message: 'Record deleted (not synced yet)', timeout: 1500 })
@@ -359,12 +404,52 @@ function revertDevice() {
   })
 }
 
+// --- device settings (docs/device_settings_design.md) --------------------------
+const settingsSupported = computed(() => hasLeds(device.value?.model))
+const led = reactive({ pct: 50, known: false, loading: false, saving: false })
+const keyBeep = reactive({ on: false, known: false, loading: false, saving: false })
+let settingsFor = null // ignore late answers for a device we navigated away from
+
+async function loadSettings() {
+  const n = name.value
+  settingsFor = n
+  Object.assign(led, { known: false, loading: true })
+  Object.assign(keyBeep, { known: false, loading: true })
+  const [l, k] = await Promise.allSettled([store.getLedBrightness(n), store.getKeyBeep(n)])
+  if (settingsFor !== n) return
+  led.loading = false
+  keyBeep.loading = false
+  if (l.status === 'fulfilled' && l.value?.level != null) Object.assign(led, { pct: ledToPct(l.value.level), known: true })
+  if (k.status === 'fulfilled' && k.value?.on != null) Object.assign(keyBeep, { on: k.value.on, known: true })
+}
+async function saveLed(pct) {
+  led.saving = true
+  try {
+    const r = await store.setLedBrightness(name.value, pctToLed(pct))
+    if (r?.ok) {
+      led.known = true
+      $q.notify({ icon: 'light_mode', message: `${name.value}: LED brightness ${pct}%`, timeout: 1200 })
+    } else {
+      $q.notify({ type: 'warning', message: `${name.value} didn't acknowledge the change — try again` })
+    }
+  } catch { /* surfaced by global toast */ } finally { led.saving = false }
+}
+async function saveKeyBeep(on) {
+  keyBeep.saving = true
+  try {
+    const r = await store.setKeyBeep(name.value, on)
+    if (r?.detail?.ok) Object.assign(keyBeep, { on, known: true })
+    else $q.notify({ type: 'warning', message: `${name.value} didn't acknowledge the change — try again` })
+  } catch { /* surfaced by global toast */ } finally { keyBeep.saving = false }
+}
+watch([name, settingsSupported], ([, ok]) => { if (ok) loadSettings() }, { immediate: true })
+
 // a different device (partner link) resets the filters; ?show=<tile> preselects one
 watch(name, resetFilters)
 if (route.query.show) applyTile(String(route.query.show))
 onMounted(async () => {
   if (!store.devices.length) await store.loadDevices()
-  store.loadScenes().catch(() => {})
+  store.loadSceneNames()
   await store.loadAllAldb().catch(() => {})
 })
 </script>

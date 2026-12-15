@@ -5,8 +5,8 @@ Gate goal: 100% coverage of `protocol/` and `devices/` (CI `--cov-fail-under=100
 ## Phase 0 — scaffolding  ✅ (backend)
 - [x] Backend: uv project, pyproject, ruff, pytest + pytest-cov + pytest-asyncio config
 - [x] Coverage gate scoped to protocol/ and devices/ (pytest addopts, --cov-fail-under=100)
-- [ ] Frontend: Quasar app skeleton (Vite, Pinia, Axios, WS client) — deferred to Phase 7
-- [ ] docker/ and docker-compose.yml stubs, README — Phase 8
+- [x] Frontend: Quasar app skeleton (Vite, Pinia, Axios, WS client) — deferred to Phase 7
+- [x] docker/ and docker-compose.yml stubs, README — Phase 8
 
 ## Phase 1 — protocol core (ported, 100%)  ✅
 - [x] address.py — InsteonAddress parse/format/X10/equality (+ x10.py table)

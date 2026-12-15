@@ -7,6 +7,7 @@ export const useInsteonStore = defineStore('insteon', {
     devices: [],
     events: [],
     scenes: [],
+    sceneNames: {}, // "<controller address>|<group>" -> name (network scenes)
     aldbCache: {}, // name -> aldb payload
     ws: null,
     wsConnected: false,
@@ -79,6 +80,12 @@ export const useInsteonStore = defineStore('insteon', {
     },
     async setKeyBeep(name, on) {
       return api.setKeyBeep(name, on)
+    },
+    async getLedBrightness(name) {
+      return api.getLedBrightness(name)
+    },
+    async setLedBrightness(name, level) {
+      return api.setLedBrightness(name, level)
     },
     async writeAll() {
       const r = await api.aldbWrite()
@@ -162,6 +169,19 @@ export const useInsteonStore = defineStore('insteon', {
     async loadEvents(params = { limit: 200 }) {
       this.events = await api.events(params)
     },
+    // hub linking mode + extended 0x09 to the device (no set button); safe-mode guarded
+    async remoteLink(name, group = 1) {
+      return api.remoteLink(name, group)
+    },
+    async loadSceneNames() {
+      try { this.sceneNames = await api.sceneNames() } catch { /* keep previous */ }
+    },
+    async setSceneName(key, name) {
+      await api.setSceneName(key, name)
+      await this.loadSceneNames()
+    },
+    async sceneOn(group) { return api.sceneOn(group) },
+    async sceneOff(group) { return api.sceneOff(group) },
     async loadScenes() {
       this.scenes = await api.listScenes()
     },

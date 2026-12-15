@@ -13,6 +13,14 @@ import sys
 
 from loguru import logger
 
+#: The audit trail (docs/hub_access_design.md): hub operations, hub traffic,
+#: working-copy edits and write results. Goes to its own persistent file
+#: (add_audit_sink) whatever the console log level; bound so the console sink can
+#: show it too at DEBUG.
+audit = logger.bind(audit=True)
+
+_AUDIT_FORMAT = "{time:YYYY-MM-DD HH:mm:ss.SSS!UTC}Z {level: <5} {message}"
+
 # aligned, colorized, source-located — one line per event, greppable
 _FORMAT = (
     "<green>{time:HH:mm:ss.SSS}</green> "
@@ -41,6 +49,16 @@ class _InterceptHandler(logging.Handler):
             frame = frame.f_back
             depth += 1
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+
+
+def add_audit_sink(path: str, rotation: str = "20 MB", retention: int = 10,
+                   enqueue: bool = True) -> int:
+    """Write the audit trail to ``path`` (rotated, ``retention`` files kept).
+    Returns the loguru sink id."""
+    return logger.add(path, level="DEBUG", format=_AUDIT_FORMAT,
+                      filter=lambda r: r["extra"].get("audit") is True,
+                      rotation=rotation, retention=retention, enqueue=enqueue,
+                      encoding="utf-8")
 
 
 def configure(level: str = "INFO") -> None:

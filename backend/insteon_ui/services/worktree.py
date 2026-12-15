@@ -20,8 +20,19 @@ class LogicalLink:
     controller: bool
     data: list[int]
 
-    def key(self) -> tuple[str, int, bool]:
-        return (self.addr.upper(), self.group, self.controller)
+    def key(self) -> tuple[str, int, bool, int | None]:
+        """Identity of a logical record. A responder's data3 selects which local
+        button reacts (keypads hold one responder record per button for the same
+        controller + group), so it is part of a responder's identity; a controller
+        record is one per (address, group)."""
+        button = None if self.controller else (self.data[2] if len(self.data) > 2 else None)
+        return (self.addr.upper(), self.group, self.controller, button)
+
+    def matches(self, addr: str, group: int, controller: bool, button: int | None = None) -> bool:
+        """Same address/group/role; for responders also the button when given."""
+        k = self.key()
+        return (k[0] == addr.upper() and k[1] == group and k[2] == controller
+                and (controller or button is None or k[3] == button))
 
     def to_dict(self) -> dict:
         return {"addr": self.addr, "group": self.group,

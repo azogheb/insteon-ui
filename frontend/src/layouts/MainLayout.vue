@@ -3,34 +3,42 @@
     <q-header elevated>
       <q-toolbar>
         <q-btn flat dense round icon="menu" @click="drawer = !drawer" />
-        <q-toolbar-title>insteon-ui</q-toolbar-title>
+        <q-toolbar-title class="gt-xs">insteon-ui</q-toolbar-title>
+        <q-space class="xs" />
 
-        <q-btn flat dense no-caps icon="cloud_download" label="Read" :loading="reading" class="q-mr-xs" @click="readAll">
+        <q-btn flat dense no-caps icon="cloud_download" :label="phone ? undefined : 'Read'" :loading="reading" class="q-mr-xs"
+               aria-label="Read" @click="readAll">
           <q-tooltip>Download all link databases from your devices</q-tooltip>
         </q-btn>
-        <q-btn flat dense no-caps icon="cloud_upload" class="q-mr-xs" @click="openWrite">
-          Write
+        <q-btn flat dense no-caps icon="cloud_upload" class="q-mr-xs" aria-label="Write" @click="openWrite">
+          <span class="gt-xs">Write</span>
           <q-badge v-if="store.pendingDiff" color="orange" floating>{{ store.pendingDiff }}</q-badge>
           <q-tooltip>Review pending changes and push them to your devices</q-tooltip>
         </q-btn>
-        <q-btn flat dense no-caps icon="undo" label="Revert" class="q-mr-sm"
+        <q-btn flat dense no-caps icon="undo" :label="phone ? undefined : 'Revert'" class="q-mr-sm" aria-label="Revert"
                :disable="!store.pendingDiff" :loading="reverting" @click="doRevertAll">
           <q-tooltip>Discard local changes and go back to the last configuration read from your devices</q-tooltip>
         </q-btn>
-        <q-btn flat dense no-caps icon="add_link" label="Link" class="q-mr-sm" @click="openLinking">
+        <q-btn flat dense no-caps icon="add_link" :label="phone ? undefined : 'Link'" class="q-mr-sm" aria-label="Link"
+               @click="openLinking">
           <q-tooltip>Put the hub in linking mode, then press the SET button on a device to link it</q-tooltip>
         </q-btn>
 
         <q-chip :icon="store.editsEnabled ? 'lock_open' : 'lock'"
                 :color="store.editsEnabled ? 'warning' : 'white'"
-                :text-color="store.editsEnabled ? 'white' : 'grey-9'" dense class="q-mr-sm">
-          {{ store.editsEnabled ? 'Edits ON' : 'Read-only' }}
+                :text-color="store.editsEnabled ? 'white' : 'grey-9'" dense class="q-mr-sm" data-testid="readonly-chip">
+          <span class="gt-xs">{{ store.editsEnabled ? 'Edits ON' : 'Read-only' }}</span>
           <q-toggle :model-value="store.editsEnabled" size="sm" color="white" dense class="q-ml-xs" @update:model-value="onToggleEdits" />
         </q-chip>
-        <q-chip :color="store.wsConnected ? 'positive' : 'grey'" text-color="white" dense>{{ store.wsConnected ? 'live' : 'offline' }}</q-chip>
-        <q-chip :color="store.status.connected ? 'positive' : 'negative'" text-color="white" dense>
+        <q-chip class="gt-xs" :color="store.wsConnected ? 'positive' : 'grey'" text-color="white" dense>{{ store.wsConnected ? 'live' : 'offline' }}</q-chip>
+        <q-chip class="gt-xs" :color="store.status.connected ? 'positive' : 'negative'" text-color="white" dense>
           hub: {{ store.status.connected ? store.status.hub_kind : 'disconnected' }}
         </q-chip>
+        <!-- phones: one dot for both (green = hub connected and live updates on) -->
+        <q-icon class="xs" name="circle" size="14px" data-testid="status-dot"
+                :color="store.status.connected && store.wsConnected ? 'positive' : 'negative'">
+          <q-tooltip>{{ store.wsConnected ? 'live' : 'offline' }} · hub: {{ store.status.connected ? store.status.hub_kind : 'disconnected' }}</q-tooltip>
+        </q-icon>
       </q-toolbar>
     </q-header>
 
@@ -45,6 +53,9 @@
         </q-item>
         <q-item clickable :to="{ name: 'scenes' }">
           <q-item-section avatar><q-icon name="movie" /></q-item-section><q-item-section>Scenes</q-item-section>
+        </q-item>
+        <q-item clickable :to="{ name: 'hub' }">
+          <q-item-section avatar><q-icon name="router" /></q-item-section><q-item-section>Hub check</q-item-section>
         </q-item>
         <q-item clickable :to="{ name: 'events' }">
           <q-item-section avatar><q-icon name="receipt_long" /></q-item-section><q-item-section>Event log</q-item-section>
@@ -88,7 +99,7 @@
           <q-badge color="white" text-color="primary">{{ diffRows.length }} change(s)</q-badge>
         </q-card-section>
         <q-banner v-if="!store.editsEnabled && diffRows.length" dense class="bg-orange-2 text-orange-10">
-          <q-icon name="lock" /> Safe mode is on — enable "Edits" in the top bar to write.
+          <q-icon name="lock" /> Read-only is on — switch it off in the top bar to write to your devices.
         </q-banner>
         <q-card-section v-if="!diffRows.length" class="text-grey-7">No pending changes to write.</q-card-section>
         <q-card-section v-else class="q-pa-none" style="max-height: 60vh; overflow: auto">
@@ -176,9 +187,11 @@ import { ref, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useInsteonStore } from '@/stores/insteon'
 
-const drawer = ref(true)
+// false: show-if-above still opens it on wide screens; phones start with it closed
+const drawer = ref(false)
 const store = useInsteonStore()
 const $q = useQuasar()
+const phone = computed(() => $q.screen.xs) // top bar: icon-only below 600px
 const reading = ref(false)
 const reverting = ref(false)
 const writeDialog = ref(false)

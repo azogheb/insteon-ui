@@ -7,6 +7,7 @@ link/unlink, discovery). Composes the smaller service modules.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import time
 from collections.abc import Callable
@@ -21,14 +22,21 @@ from ..devices import registry
 from ..devices.base import Device
 from ..devices.linkdb import DB, LinkRecord
 from ..devices.modem import Modem
+from ..logging_setup import audit
 from ..protocol.address import InsteonAddress
 from ..transport.connection import HubConnection
 from ..transport.eventbus import EventBus
 from ..transport.iostream import IOStream
 from . import aldb_service, control, discovery, store, worktree
 from .eventlog import EventLog
+from .hub_access import HubAccess, hub_op
 from .scenes import Scene
 from .worktree import LogicalLink
+
+
+def _busy_setting(name: str, field: str) -> dict:
+    """A device-setting read skipped because the hub is busy: value unknown."""
+    return {"name": name, "supported": True, field: None, "busy": True}
 
 
 class InsteonManager:
@@ -46,10 +54,13 @@ class InsteonManager:
         self.modem: Modem | None = None
         self.conn: HubConnection | None = None
         self._stream_factory = stream_factory
+        self.hub_access = HubAccess()  # one operation on the hub at a time
         self._poll_depth = 0        # nested _fast_poll count (reentrancy guard)
         self._poll_base: int = 0    # true configured poll rate, captured on outermost entry
         self._build_devices()
         self.scenes: list[Scene] = self._load_scenes()
+        # user names for network scenes, keyed "<controller address>|<group>"
+        self.scene_names: dict[str, str] = self._load_scene_names()
         # offline working copy of every device's links + the last-read baseline
         self.working: dict[str, list[LogicalLink]] = {}
         self.baseline: dict[str, list[LogicalLink]] = {}
@@ -59,6 +70,7 @@ class InsteonManager:
         # progress bar total + ETA and acts as a "did we get everything?" hint.
         self.expected_records: dict[str, int] = {}
         self._load_worktree()
+        self._load_read_status()
         self._load_hints()
         self._load_raw_dbs()
         # SAFETY: on real hardware, block all ALDB writes until the user opts in.
@@ -143,14 +155,17 @@ class InsteonManager:
         return self.conn
 
     # --- control ---------------------------------------------------------
+    @hub_op("action")
     async def device_on(self, name: str, level: int = 0xFF) -> bool:
         async with self._fast_poll():
             return await control.turn_on(self._require_conn(), self.get_device(name), level)
 
+    @hub_op("action")
     async def device_off(self, name: str) -> bool:
         async with self._fast_poll():
             return await control.turn_off(self._require_conn(), self.get_device(name))
 
+    @hub_op("action")
     async def beep(self, name: str) -> dict:
         """Make a device chirp — audible confirmation / "find this device" (ported
         from insteon-terminal). Retried + ACK-checked under fast poll so a lossy
@@ -168,6 +183,7 @@ class InsteonManager:
                     break
         return {"name": name, "sent": sent}
 
+    @hub_op("poll", fallback=lambda self, name, *a, **k: _busy_setting(name, "on"))
     async def get_key_beep(self, name: str) -> dict:
         """Read whether the device chirps on key press (bit 5 of operating flags).
         Best-effort: ``on`` is None if the device didn't answer."""
@@ -183,6 +199,7 @@ class InsteonManager:
         on = None if reply is None else bool(reply.get_byte("command2") & Light.KEY_BEEP_BIT)
         return {"name": name, "supported": True, "on": on}
 
+    @hub_op("action")
     async def set_key_beep(self, name: str, on: bool) -> dict:
         """Enable/disable beep-on-key-press on the device."""
         from ..devices.light import Light
@@ -194,6 +211,62 @@ class InsteonManager:
                 dev.set_key_beep_msg(on), aldb_service._is_ack_of_direct, timeout=3.0)
         return {"name": name, "on": on, "ok": ack is not None}
 
+    @hub_op("poll", fallback=lambda self, name, *a, **k: _busy_setting(name, "level"))
+    async def get_led_brightness(self, name: str, timeout: float = 3.0) -> dict:
+        """Read the status-LED / keypad backlight brightness (0-127) with the
+        "extended get". ``level`` is None if the device didn't answer."""
+        from ..devices.light import Light
+        dev = self.get_device(name)
+        if not isinstance(dev, Light):
+            return {"name": name, "supported": False, "level": None}
+        target = str(dev.address).upper()
+
+        def is_reply(m) -> bool:
+            return (m.get_command_number() == 0x51
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and Light.parse_ext_status(m) is not None)
+
+        level = raw = None
+        async with self._fast_poll():
+            for _ in range(3):
+                reply = await self._require_conn().request(
+                    dev.get_ext_status_msg(), is_reply, timeout=timeout)
+                if reply is not None:
+                    status = Light.parse_ext_status(reply)
+                    level, raw = status["led_brightness"], status["raw"]
+                    break
+        logger.debug("extended get {}: {}", name, raw)
+        return {"name": name, "supported": True, "level": level, "raw": raw,
+                "min": Light.LED_MIN, "max": Light.LED_MAX}
+
+    @hub_op("action")
+    async def set_led_brightness(self, name: str, level: int, timeout: float = 3.0) -> dict:
+        """Set the status-LED / keypad backlight brightness (0-127). Retried; ``ok``
+        means the device acknowledged it."""
+        from ..devices.light import Light
+        dev = self.get_device(name)
+        if not isinstance(dev, Light):
+            return {"name": name, "supported": False, "ok": False}
+        if not Light.LED_MIN <= level <= Light.LED_MAX:
+            raise ValueError(f"LED brightness must be {Light.LED_MIN}-{Light.LED_MAX}")
+        target = str(dev.address).upper()
+
+        def is_ack(m) -> bool:
+            return (m.get_command_number() == 0x50 and m.is_ack_of_direct()
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and m.get_byte("command1") == 0x2E)
+
+        ok = False
+        async with self._fast_poll():
+            for _ in range(3):
+                if await self._require_conn().request(
+                        dev.set_led_brightness_msg(level), is_ack, timeout=timeout) is not None:
+                    ok = True
+                    break
+        logger.info("LED brightness {} -> {}: {}", name, level, "ok" if ok else "no ack")
+        return {"name": name, "level": level, "ok": ok}
+
+    @hub_op("action")
     async def start_linking(self, group: int = 1, mode: str = "controller") -> dict:
         """Put the hub/modem into all-linking mode. Then press the SET button on the
         device to (re)create a link — the reliable way to link an i2CS device that
@@ -212,6 +285,72 @@ class InsteonManager:
         ok = reply is not None and reply.get_byte("ACK/NACK") == 0x06
         return {"ok": ok, "group": group, "mode": mode}
 
+    @hub_op("long")
+    async def remote_link(self, name: str, group: int = 1, reply_timeout: float = 8.0,
+                          link_timeout: float = 25.0) -> dict:
+        """Try to link a device to the hub WITHOUT its set button.
+
+        The hub enters all-linking mode as controller, then the extended "enter
+        linking mode" command (0x09, cmd2 = group) asks the device to act as if its
+        set button were pressed. i2CS devices accept 0x09 only from a sender already
+        in their link database and otherwise NAK it with reason 0xFF. Reports the
+        device's reply (ack / nak + code / none) and whether the link completed
+        (0x53). Always leaves the hub out of linking mode.
+        """
+        self._guard_writable()
+        dev = self.get_device(name)
+        result: dict = {"name": name, "group": group, "hub_linking": False,
+                        "reply": None, "nak_code": None, "linked": False}
+        if self.modem is None:
+            return {**result, "error": "no modem configured"}
+        conn = self._require_conn()
+        loop = asyncio.get_event_loop()
+        reply_fut: asyncio.Future = loop.create_future()
+        done_fut: asyncio.Future = loop.create_future()
+        target = str(dev.address).upper()
+
+        def listener(m) -> None:
+            n = m.get_command_number()
+            if (n == 0x50 and not reply_fut.done()
+                    and str(m.get_address("fromAddress")).upper() == target
+                    and m.get_byte("command1") == 0x09):
+                reply_fut.set_result(m)
+            elif n == 0x53 and not done_fut.done():
+                done_fut.set_result(m)
+
+        conn.add_listener(listener)
+        try:
+            async with self._fast_poll():
+                start = await self.start_linking(group, "controller")
+                result["hub_linking"] = bool(start.get("ok"))
+                if not result["hub_linking"]:
+                    return result
+                await conn.send(dev.enter_linking_mode_ext_msg(group))
+                try:
+                    rep = await asyncio.wait_for(reply_fut, reply_timeout)
+                except TimeoutError:
+                    rep = None
+                if rep is None:
+                    result["reply"] = "none"
+                elif rep.is_nack_of_direct():
+                    result["reply"] = "nak"
+                    result["nak_code"] = f"{rep.get_byte('command2'):02X}"
+                else:
+                    result["reply"] = "ack"
+                    try:
+                        await asyncio.wait_for(done_fut, link_timeout)
+                        result["linked"] = True
+                    except TimeoutError:
+                        pass
+        finally:
+            conn.remove_listener(listener)
+            if not result["linked"]:
+                with contextlib.suppress(Exception):
+                    await self.cancel_linking()
+        logger.info("remote link {}: {}", name, result)
+        return result
+
+    @hub_op("action")
     async def cancel_linking(self) -> dict:
         """Take the hub/modem back out of all-linking mode."""
         if self.modem is None:
@@ -222,6 +361,7 @@ class InsteonManager:
                 lambda m: m.get_command_number() == 0x65, timeout=5.0)
         return {"ok": reply is not None and reply.get_byte("ACK/NACK") == 0x06}
 
+    @hub_op("poll")
     async def device_level(self, name: str) -> int | None:
         """Current on-level (0-255) of a light/switch/keypad, or None."""
         from ..devices.light import Light
@@ -231,13 +371,16 @@ class InsteonManager:
         async with self._fast_poll():
             return await control.get_level(self._require_conn(), dev)
 
+    @hub_op("action")
     async def scene_on(self, group: int) -> bool:
         return await control.scene_on(self._require_conn(), self.modem, group)
 
+    @hub_op("action")
     async def scene_off(self, group: int) -> bool:
         return await control.scene_off(self._require_conn(), self.modem, group)
 
     # --- ALDB ------------------------------------------------------------
+    @hub_op("long")
     async def read_aldb(self, name: str) -> DB:
         dev = self.get_device(name)
         conn = self._require_conn()
@@ -249,7 +392,8 @@ class InsteonManager:
                         controller: bool, data) -> int:
         conn = self._require_conn()
         if isinstance(dev, Modem):
-            await aldb_service.read_modem_db(conn, dev)
+            # a garbled read would mis-count the deletes plan_write sends: agree first
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self._autosnapshot({dev.name: dev.db})
             msg = (dev.add_controller_msg(other.address, group) if controller
                    else dev.add_responder_msg(other.address, group, data))
@@ -277,6 +421,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def link(self, controller: str, responder: str, group: int,
                    controller_data=None, responder_data=None) -> dict:
         self._guard_writable()
@@ -286,6 +431,7 @@ class InsteonManager:
         r = await self._add_side(resp, ctrl, group, False, responder_data)
         return {"controller_writes": c, "responder_writes": r}
 
+    @hub_op("long")
     async def set_link_level(self, responder: str, controller_address: str, group: int,
                              level: int, ramp: int = 28, button: int = 1) -> int:
         """Change the on-level/ramp of an existing responder record (no relink)."""
@@ -298,6 +444,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def remove_device_links(self, device: str, address: str) -> int:
         """Remove EVERY record for an address from a device's ALDB (both
         directions, all groups). Only touches ``device``'s own database, so it
@@ -317,6 +464,7 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
+    @hub_op("long")
     async def unlink(self, controller: str, responder: str, group: int) -> dict:
         self._guard_writable()
         ctrl = self.get_device(controller)
@@ -325,6 +473,7 @@ class InsteonManager:
         r = await self._remove_side(resp, ctrl, group, False)
         return {"controller_removes": c, "responder_removes": r}
 
+    @hub_op("long")
     async def remove_link_record(self, device: str, address: str, group: int,
                                  is_controller: bool) -> int:
         """Remove ONE record from a device's ALDB, keyed by address.
@@ -348,10 +497,12 @@ class InsteonManager:
         return await aldb_service.apply_device_plan(conn, dev, ops)
 
     # --- discovery -------------------------------------------------------
+    @hub_op("long")
     async def discover(self) -> list[dict]:
         known = {str(d.address): name for name, d in self.devices.items()}
         return await discovery.discover(self._require_conn(), self.modem, known)
 
+    @hub_op("long")
     async def autodiscover(self) -> dict:
         """Walk the hub DB, identify each unknown device's type via the product
         catalog, and create a card for it (auto-named ``Unknown N``). Read-only
@@ -390,6 +541,7 @@ class InsteonManager:
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    @hub_op("long")
     async def snapshot(self) -> dict[str, DB]:
         """Read the modem ALDB fresh; include each device's last-read ALDB."""
         conn = self._require_conn()
@@ -402,6 +554,7 @@ class InsteonManager:
             dbs[name] = dev.db
         return dbs
 
+    @hub_op("long")
     async def create_backup(self, stamp: str) -> str:
         dbs = await self.snapshot()
         name = f"backup-{stamp}.yaml"
@@ -411,6 +564,7 @@ class InsteonManager:
     def list_backups(self) -> list[str]:
         return sorted(f.name for f in self._backup_dir().glob("*.yaml"))
 
+    @hub_op("long")
     async def restore_modem(self, filename: str) -> int:
         """Rebuild the modem all-link DB from a backup (adds missing records)."""
         self._guard_writable()
@@ -432,6 +586,7 @@ class InsteonManager:
         if self.config_path:
             self.config.to_yaml(self.config_path)
 
+    @hub_op("long")
     async def reconnect(self) -> None:
         if self.connected:
             await self.disconnect()
@@ -454,6 +609,7 @@ class InsteonManager:
             await self.reconnect()
         return hub.model_dump()
 
+    @hub_op("long")
     async def detect_modem_address(self) -> str | None:
         """Query the hub's PLM address (GetIMInfo) and store it as modem_address."""
         from ..protocol.address import InsteonAddress
@@ -516,6 +672,7 @@ class InsteonManager:
         self._resync_sim()
         self.save_config()
 
+    @hub_op("long")
     async def sync_devices(self, timeout: float = 3.0) -> dict:
         """Re-identify every configured device and prune the missing ones.
 
@@ -564,6 +721,27 @@ class InsteonManager:
         path = self._scenes_path()
         return store.load_scenes(path) if path.exists() else []
 
+    def _scene_names_path(self) -> Path:
+        p = Path(self.config.data_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p / "scene_names.yaml"
+
+    def _load_scene_names(self) -> dict[str, str]:
+        path = self._scene_names_path()
+        if not path.exists():
+            return {}
+        raw = yaml.safe_load(path.read_text()) or {}
+        return {str(k): str(v) for k, v in raw.items()}
+
+    def set_scene_name(self, key: str, name: str) -> None:
+        """Name a network scene (controller address + group); empty name clears it."""
+        name = name.strip()
+        if name:
+            self.scene_names[key] = name
+        else:
+            self.scene_names.pop(key, None)
+        self._scene_names_path().write_text(yaml.safe_dump(self.scene_names, sort_keys=True))
+
     def list_scenes(self) -> list[Scene]:
         return self.scenes
 
@@ -576,6 +754,7 @@ class InsteonManager:
         self.scenes = [s for s in self.scenes if s.name != name]
         store.save_scenes(self._scenes_path(), self.scenes)
 
+    @hub_op("long")
     async def apply_scene(self, name: str) -> dict:
         """Wire a scene up: modem controls the group, each member responds."""
         self._guard_writable()
@@ -618,6 +797,20 @@ class InsteonManager:
             obj = {name: [link.to_dict() for link in links]
                    for name, links in getattr(self, which).items()}
             self._wt_path(which).write_text(yaml.safe_dump(obj, sort_keys=False))
+        # persisted so an incomplete/refused read stays "incomplete" across restarts
+        # (otherwise it reads back as a complete, empty link database)
+        self._read_status_path().write_text(yaml.safe_dump(self.read_status, sort_keys=True))
+
+    def _read_status_path(self) -> Path:
+        p = Path(self.config.data_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p / "aldb_read_status.yaml"
+
+    def _load_read_status(self) -> None:
+        path = self._read_status_path()
+        if path.exists():
+            raw = yaml.safe_load(path.read_text()) or {}
+            self.read_status = {str(k): bool(v) for k, v in raw.items()}
 
     def _hints_path(self) -> Path:
         p = Path(self.config.data_dir)
@@ -716,7 +909,7 @@ class InsteonManager:
         dev = self.devices[name]
         try:
             if isinstance(dev, Modem):
-                db = await aldb_service.read_modem_db(conn, dev)
+                db = await aldb_service.read_modem_db_stable(conn, dev)
                 self.raw_dbs[name] = db
                 complete = True
             else:
@@ -741,6 +934,7 @@ class InsteonManager:
             return {"name": name, "links": len(self.working.get(name, [])),
                     "sane": False, "records": 0, "error": str(e)}
 
+    @hub_op("long")
     async def read_all(self, only: list[str] | None = None) -> dict:
         """Download device + modem ALDBs into the working copy + baseline.
 
@@ -767,6 +961,7 @@ class InsteonManager:
         self._save_worktree()
         return {"devices": results}
 
+    @hub_op("long")
     async def read_device(self, name: str) -> dict:
         """Re-read one device to completion, accumulating into the working copy.
         Publishes per-record progress with an ETA from the device's known size."""
@@ -782,6 +977,7 @@ class InsteonManager:
         self._save_worktree()
         return result
 
+    @hub_op("long")
     async def diagnose_device(self, name: str) -> dict:
         """Run a deep ALDB read diagnostic on one device, publishing live progress
         events (type='diagnose') so the UI can show activity instead of a blind
@@ -821,6 +1017,7 @@ class InsteonManager:
             "rows": [self._row_from_record(r) for r in recs],
         }
 
+    @hub_op("long")
     async def write_aldb_slots(self, name: str, slots: list[dict]) -> dict:
         """Write raw ALDB slot changes safely (interactive editor / compaction).
 
@@ -887,7 +1084,7 @@ class InsteonManager:
     def _offline_add(self, name: str, addr: str, group: int,
                      controller: bool, data) -> None:
         links = self.working.setdefault(name, [])
-        key = (addr.upper(), group, controller)
+        key = LogicalLink(addr, group, controller, list(data)).key()
         for link in links:
             if link.key() == key:
                 link.data = list(data)
@@ -900,10 +1097,11 @@ class InsteonManager:
         raddr = str(self.get_device(responder).address)
         self._offline_add(controller, raddr, group, True, controller_data or [0, 0, group])
         self._offline_add(responder, caddr, group, False, responder_data or [255, 28, 1])
+        audit.info("EDIT link {} -> {} g{}", controller, responder, group)
         self._save_worktree()
 
     def edit_upsert_record(self, name: str, addr: str, group: int, controller: bool,
-                           data, original: tuple[str, int, bool] | None = None) -> None:
+                           data, original: tuple | None = None) -> None:
         """Add or change ONE record in a device's working copy (record-level edit).
 
         ``original`` is the record's current (addr, group, controller) key when
@@ -913,34 +1111,47 @@ class InsteonManager:
         """
         self.get_device(name)  # KeyError -> 404
         links = self.working.setdefault(name, [])
-        new_key = (addr.upper(), group, controller)
+        new_key = LogicalLink(addr, group, controller, list(data)).key()
         if original is not None:
-            old_key = (original[0].upper(), original[1], original[2])
-            if old_key != new_key:
+            # original = (addr, group, controller[, button]); a responder without a
+            # button matches any button (older clients)
+            o_addr, o_group, o_ctrl = original[0], original[1], original[2]
+            o_button = original[3] if len(original) > 3 else None
+            moving = [link for link in links if link.matches(o_addr, o_group, o_ctrl, o_button)]
+            if not any(link.key() == new_key for link in moving):
                 if any(link.key() == new_key for link in links):
+                    what = "controller" if controller else f"responder (button {new_key[3]})"
                     raise ValueError(
-                        f"{name} already has a {'controller' if controller else 'responder'} "
-                        f"record for {addr.upper()} on group {group}")
-                self.working[name] = [link for link in links if link.key() != old_key]
+                        f"{name} already has a {what} record for {addr.upper()} on group {group}")
+                self.working[name] = [link for link in links if link not in moving[:1]]
         self._offline_add(name, addr.upper(), group, controller, list(data))
+        audit.info("EDIT upsert {}: {} {} g{} data={} original={}", name,
+                   "ctrl" if controller else "resp", addr.upper(), group, list(data), original)
         self._save_worktree()
 
-    def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool) -> None:
-        key = (addr.upper(), group, is_controller)
-        self.working[name] = [link for link in self.working.get(name, []) if link.key() != key]
+    def edit_remove_record(self, name: str, addr: str, group: int, is_controller: bool,
+                           button: int | None = None) -> None:
+        """Remove a record; for responders only the given button's record (all buttons
+        when ``button`` is None)."""
+        self.working[name] = [link for link in self.working.get(name, [])
+                              if not link.matches(addr, group, is_controller, button)]
+        audit.info("EDIT remove {}: {} {} g{} button={}", name,
+                   "ctrl" if is_controller else "resp", addr.upper(), group, button)
         self._save_worktree()
 
     def edit_remove_device(self, name: str, addr: str) -> None:
         self.working[name] = [link for link in self.working.get(name, [])
                               if link.addr.upper() != addr.upper()]
+        audit.info("EDIT remove-device {}: every record for {}", name, addr.upper())
         self._save_worktree()
 
     def edit_level(self, name: str, addr: str, group: int,
                    level: int, ramp: int, button: int) -> None:
-        key = (addr.upper(), group, False)
         for link in self.working.get(name, []):
-            if link.key() == key:
+            if link.matches(addr, group, False, button):
                 link.data = [level, ramp, button]
+        audit.info("EDIT level {}: {} g{} button={} -> {} ramp {}", name, addr.upper(), group,
+                   button, level, ramp)
         self._save_worktree()
 
     def diff(self) -> list[dict]:
@@ -965,6 +1176,7 @@ class InsteonManager:
         self.get_device(name)
         discarded = self.device_pending(name)
         self.working[name] = self._copy_links(self.baseline.get(name, []))
+        audit.info("EDIT revert {}: {} change(s) discarded", name, discarded)
         self._save_worktree()
         return {"name": name, "discarded": discarded, "pending": 0}
 
@@ -974,9 +1186,11 @@ class InsteonManager:
         discarded = len(self.diff())
         for name in self.devices:
             self.working[name] = self._copy_links(self.baseline.get(name, []))
+        audit.info("EDIT revert-all: {} change(s) discarded", discarded)
         self._save_worktree()
         return {"discarded": discarded}
 
+    @hub_op("long")
     async def write_all(self) -> dict:
         """Push the working-copy changes to the devices (diff-driven).
 
@@ -997,11 +1211,14 @@ class InsteonManager:
                     name, on_progress=lambda i, _t, _b=done, _n=name:
                         self._publish_progress("write", _b + i, grand_total, _n, start))
                 summary.append({"name": name, "writes": n, "expected": pending[name]})
+                audit.info("WRITE {}: {}/{} applied, {} still pending", name, n, pending[name],
+                           self.device_pending(name))
                 done += pending[name]
         self._publish_progress("write", grand_total, grand_total, None, start)
         self._save_worktree()
         return {"devices": summary}
 
+    @hub_op("long")
     async def write_device(self, name: str) -> dict:
         """Push just one device's pending changes to hardware (under _fast_poll,
         with per-record progress)."""
@@ -1015,6 +1232,8 @@ class InsteonManager:
                 name, on_progress=lambda i, _t: self._publish_progress(
                     "write", i, max(expected, 1), name, start))
         self._publish_progress("write", max(expected, 1), max(expected, 1), None, start)
+        audit.info("WRITE {}: {}/{} applied, {} still pending", name, n, expected,
+                   self.device_pending(name))
         self._save_worktree()
         return {"name": name, "writes": n, "expected": expected}
 
@@ -1031,25 +1250,33 @@ class InsteonManager:
         total = len(ops)
         written = 0
         if isinstance(dev, Modem):
-            await aldb_service.read_modem_db(conn, dev)
+            # a garbled read would mis-count the deletes plan_write sends: agree first
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self._autosnapshot({dev.name: dev.db})
-            for i, op in enumerate(ops):
-                link, act = op["link"], op["action"]
-                if act in ("add", "modify"):
-                    msg = (dev.add_controller_msg(link.addr, link.group) if link.controller
-                           else dev.add_responder_msg(link.addr, link.group, link.data))
-                else:
-                    msg = dev.delete_first_record_msg(link.addr, link.group)
-                written += await aldb_service.apply_modem_msgs(conn, [msg])
+            # diff against what the hub holds NOW, not the stored baseline (which may
+            # be stale or from an earlier garbled read)
+            self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
+            ops = worktree.diff(self.working.get(name, []), self.baseline[name])
+            total = len(ops)
+            # Planned as a whole: the modem's delete can't target a role (see
+            # Modem.plan_write), so ops on one (address, group) can't run one by one.
+            msgs = dev.plan_write(
+                [(op["action"], op["link"].addr, op["link"].group, op["link"].controller,
+                  op["link"].data) for op in ops],
+                [(w.addr, w.group, w.controller, w.data) for w in self.working.get(name, [])])
+            for i, msg in enumerate(msgs):
+                await aldb_service.apply_modem_msgs(conn, [msg])
                 if on_progress:
-                    on_progress(i + 1, total)
+                    on_progress(round((i + 1) * total / len(msgs)), total)
             # Re-read the modem so the baseline reflects its ACTUAL state, not an
-            # optimistic copy of the working set.
-            await aldb_service.read_modem_db(conn, dev)
+            # optimistic copy of the working set; what still differs stays pending,
+            # and only the changes that really landed count as written.
+            dev.db = await aldb_service.read_modem_db_stable(conn, dev)
             self.raw_dbs[name] = dev.db
             self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
             self._save_raw_dbs()
-            return written
+            remaining = worktree.diff(self.working.get(name, []), self.baseline[name])
+            return max(0, total - len(remaining))
         # Remote device: writes need each record's real ALDB offset. Reuse the last
         # complete read (persisted across restarts) so we DON'T re-read ~50s every
         # write; only read now if we have no sane copy. (Caller runs us under
@@ -1073,7 +1300,7 @@ class InsteonManager:
             else:
                 plan = (dev.plan_remove_controller(link.addr, link.group)
                         if link.controller
-                        else dev.plan_remove_responder(link.addr, link.group))
+                        else dev.plan_remove_responder(link.addr, link.group, link.data[2]))
             # Apply each poke individually and COMMIT only the records the device
             # actually ACKed. A failed poke must NOT be absorbed into dev.db/baseline
             # — it has to stay pending so the user sees it didn't apply and can retry.

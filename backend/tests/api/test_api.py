@@ -9,12 +9,13 @@ from insteon_ui.transport.simhub import SimDevice, SimulatedHub
 
 
 @pytest.fixture
-def client():
+def client(tmp_path):
     sim = SimulatedHub("11.11.11")
     sim.add_device(SimDevice(InsteonAddress("22.33.44")))
     config = AppConfig(
         hub=HubConfig(kind="sim"),
         modem_address="11.11.11",
+        data_dir=str(tmp_path),  # never the repo's ./data
         devices=[
             DeviceConfig(name="lamp", address="22.33.44", model="2477D"),
             DeviceConfig(name="modem", address="11.11.11", model="2413U"),

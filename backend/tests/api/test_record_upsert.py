@@ -105,3 +105,28 @@ def test_edits_allowed_in_safe_mode_but_nothing_written(client):
     client.mgr.read_only = True
     assert put(client).status_code == 200
     assert records(client)["pending"] == 1
+
+
+def test_keypad_buttons_are_separate_records(client):
+    # a second button for the same controller + group is added, not merged
+    assert put(client, address="11.11.11", group=1, data=[0, 27, 4]).status_code == 200
+    recs = [r for r in records(client)["records"] if r["group"] == 1 and not r["is_controller"]]
+    assert sorted(r["data"][2] for r in recs) == [1, 4]
+    # delete only button 4
+    key = {"device": "lamp", "address": "11.11.11", "group": 1, "is_controller": False, "button": 4}
+    client.request("DELETE", "/api/aldb/record", json=key)
+    recs = [r for r in records(client)["records"] if r["group"] == 1 and not r["is_controller"]]
+    assert [r["data"][2] for r in recs] == [1]
+
+
+def test_move_one_button_only(client):
+    put(client, address="11.11.11", group=1, data=[0, 27, 4])
+    original = {"address": "11.11.11", "group": 1, "is_controller": False, "button": 4}
+    r = put(client, address="11.11.11", group=1, data=[0, 27, 5], original=original)
+    assert r.status_code == 200
+    recs = [r for r in records(client)["records"] if r["group"] == 1 and not r["is_controller"]]
+    assert sorted(r["data"][2] for r in recs) == [1, 5]
+    # moving onto a button that already exists conflicts
+    original = {"address": "11.11.11", "group": 1, "is_controller": False, "button": 5}
+    r = put(client, address="11.11.11", group=1, data=[0, 27, 1], original=original)
+    assert r.status_code == 409 and "button 1" in r.json()["detail"]

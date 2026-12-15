@@ -371,6 +371,34 @@ async def read_modem_db(conn: HubConnection, modem: Modem, timeout: float = 5.0,
     return db
 
 
+def _modem_signature(db: DB) -> list[tuple]:
+    return sorted((r.type, str(r.addr), r.group, tuple(r.data))
+                  for r in db.get_records_as_array())
+
+
+async def read_modem_db_stable(conn: HubConnection, modem: Modem, attempts: int = 4,
+                               read=None) -> DB:
+    """Read the modem DB until two consecutive walks agree (at most ``attempts``).
+
+    The walk is one GetNext per record, and other traffic on the hub (e.g. the UI's
+    status polls) can make a step drop or skip a record, so a single walk can come
+    back short or garbled (seen on the real hub 2026-12-14). Write planning and the
+    post-write baseline must not trust such a read. Returns the agreed DB, or the
+    last one with a warning if no two walks agreed."""
+    read = read or read_modem_db
+    prev = None
+    for i in range(attempts):
+        db = await read(conn, modem)
+        sig = _modem_signature(db)
+        if prev is not None and sig == prev:
+            if i > 1:
+                logger.info("modem DB: stable after {} walks", i + 1)
+            return db
+        prev = sig
+    logger.warning("modem DB: {} walks never agreed — using the last one", attempts)
+    return db
+
+
 async def apply_device_plan(conn: HubConnection, device: Device,
                             ops: list[LinkRecord], retries: int = 3,
                             timeout: float = 10.0) -> int:

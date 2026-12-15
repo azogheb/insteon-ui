@@ -35,11 +35,14 @@ def build_app():
     # docker-compose.yml without editing the mounted config.
     level = os.environ.get("INSTEON_UI_LOG_LEVEL", config.log_level)
     logging_setup.configure(level)
+    audit_path = os.path.join(config.data_dir, "logs", "hub-audit.log")
+    logging_setup.add_audit_sink(audit_path)
     if exists:
         logger.info("loaded config from {}", path)
     else:
         logger.warning("no config at {}, using defaults", path)
-    logger.info("hub.kind={} log_level={}", config.hub.kind, level)
+    logger.info("hub.kind={} log_level={} audit={}", config.hub.kind, level, audit_path)
+    logging_setup.audit.info("START insteon-ui hub.kind={}", config.hub.kind)
     return create_app(build_manager(config, config_path=path),
                       static_dir=os.environ.get("INSTEON_UI_STATIC"))
 

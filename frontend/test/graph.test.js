@@ -23,13 +23,13 @@ const addrToName = Object.fromEntries(devices.map((d) => [d.address, d.name]))
 const modelByAddr = Object.fromEntries(devices.map((d) => [d.address, d.model]))
 const hubAddrs = new Set(['4C.07.49'])
 
-function graph(records, { selected = 'kp', removed = [], scenesByGroup = {}, positions } = {}) {
+function graph(records, { selected = 'kp', removed = [], sceneNames = {}, positions } = {}) {
   const named = withNames(records, addrToName)
   const namedRemoved = withNames(removed, addrToName)
   const sides = assignSides([...named, ...namedRemoved])
   const selectedModel = devices.find((d) => d.name === selected).model
   const edges = buildLinkEdges({
-    selected, selectedModel, records: named, removed: namedRemoved, addrToName, modelByAddr, sides, scenesByGroup, positions,
+    selected, selectedModel, records: named, removed: namedRemoved, addrToName, modelByAddr, sides, sceneNames, positions,
   })
   return { named, sides, edges }
 }
@@ -229,8 +229,12 @@ describe('buildLinkEdges', () => {
     const fromFan = edges.find((x) => x.source === 'fan')
     expect(fromFan.data.labelShort).toBe('')
     expect(fromFan.data.labelFull).toBe('fan g1 → kp (B)')
-    const scene = graph([rec('AA.BB.CC', 20, true)], { selected: 'HUB', scenesByGroup: { 20: 'movie' } })
+    const scene = graph([rec('AA.BB.CC', 20, true)], { selected: 'HUB', sceneNames: { '4C.07.49|20': 'movie' } })
     expect(scene.edges[0].data.labelShort).toBe('"movie"')
+    // keypad scenes are named too (keyed by controller address + group)
+    const kpScene = graph([rec('AA.BB.CC', 3, true)], { sceneNames: { '11.22.33|3': 'Evening' } })
+    expect(kpScene.edges[0].data.labelShort).toBe('"Evening"')
+    expect(kpScene.edges[0].data.labelFull).toBe('kp "Evening" → lamp')
     expect(scene.edges.every((x) => !/CTRL|RESP/.test(x.data.labelShort + x.data.labelFull))).toBe(true)
   })
 

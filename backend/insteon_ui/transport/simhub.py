@@ -27,6 +27,9 @@ class SimDevice:
     hardware: int = 0x45
     level: int = 0
     top: int = 0x0FFF
+    led_brightness: int = 0x40
+    #: when False the device never answers the extended get (an unreachable keypad)
+    answers_ext_get: bool = True
     # ALDB records as (offset, type, group, addr, [d1,d2,d3]); includes a stop record
     records: list[tuple] = field(default_factory=list)
 
@@ -56,6 +59,9 @@ class SimulatedHub(IOStream):
         self.modem_addr = InsteonAddress(modem_addr)
         self.devices: dict[str, SimDevice] = {}
         self.modem_records: list[_ModemRecord] = []
+        #: positions freed by deletes; like a real PLM, the next add reuses the
+        #: lowest one, so a new record can sit BEFORE older ones with its address
+        self._free_slots: list[int] = []
         self._out = bytearray()
         self._reader = MsgReader(Direction.TO_MODEM)
         self._cursor = 0
@@ -228,6 +234,25 @@ class SimulatedHub(IOStream):
         elif c1 == 0x2F:  # full ALDB dump
             for rec in dev.dump_order():
                 self._emit_aldb_record(dev, rec)
+        elif c1 == 0x2E and msg.get_byte("userData2") == 0x07:  # set LED brightness
+            dev.led_brightness = msg.get_byte("userData3")
+            self._emit_std_recv(dev.address, self.modem_addr, 0x20, c1, 0x00)
+        elif c1 == 0x2E and msg.get_byte("userData2") == 0x00:  # extended get
+            if not dev.answers_ext_get:
+                return
+            self._emit_std_recv(dev.address, self.modem_addr, 0x20, c1, 0x00)
+            m = make_message("ExtendedMessageReceived")
+            m.set_address("fromAddress", dev.address)
+            m.set_address("toAddress", self.modem_addr)
+            m.set_byte("messageFlags", 0x10)
+            m.set_byte("command1", 0x2E)
+            m.set_byte("command2", 0x00)
+            m.set_byte("userData1", msg.get_byte("userData1"))
+            m.set_byte("userData2", 0x01)
+            m.set_byte("userData7", 0x1C)
+            m.set_byte("userData8", 0xFF)
+            m.set_byte("userData9", dev.led_brightness)
+            self._emit(m)
         else:  # generic ext command ack
             self._emit_std_recv(dev.address, self.modem_addr, 0x20, c1,
                                 msg.get_byte("command2"))
@@ -239,23 +264,29 @@ class SimulatedHub(IOStream):
         addr = msg.get_address("linkAddress")
         data = [msg.get_byte(f"linkData{i}") for i in (1, 2, 3)]
         ack = 0x06
-        if control == 0x80:  # delete first matching (addr, group)
-            before = len(self.modem_records)
-            for r in list(self.modem_records):
-                if r.addr == addr and r.group == group:
-                    self.modem_records.remove(r)
-                    break
-            if len(self.modem_records) == before:
+        if control == 0x80:  # delete FIRST matching (addr, group), whatever its role
+            i = next((i for i, r in enumerate(self.modem_records)
+                      if r.addr == addr and r.group == group), None)
+            if i is None:
                 ack = 0x15
-        else:  # 0x40 controller / 0x41 responder: modify-first-or-add
+            else:
+                del self.modem_records[i]
+                self._free_slots.append(i)
+        else:  # 0x40 controller / 0x41 responder: add
             controller = control == 0x40
             existing = next((r for r in self.modem_records
                              if r.addr == addr and r.group == group
                              and r.controller == controller), None)
             if existing is not None:
-                existing.flags, existing.data = flags, data
+                ack = 0x15  # like the real hub: an existing record is NAKed, not changed
             else:
-                self.modem_records.append(_ModemRecord(addr, group, flags, data, controller))
+                rec = _ModemRecord(addr, group, flags, data, controller)
+                if self._free_slots:
+                    slot = min(self._free_slots)
+                    self._free_slots.remove(slot)
+                    self.modem_records.insert(min(slot, len(self.modem_records)), rec)
+                else:
+                    self.modem_records.append(rec)
         reply = make_message("ManageALLLinkRecordReply")
         reply.set_byte("controlCode", control)
         reply.set_byte("recordFlags", flags)

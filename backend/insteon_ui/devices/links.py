@@ -33,6 +33,17 @@ def _search(addr: InsteonAddress, link_type: int, group: int,
     return LinkRecord(0, InsteonAddress(addr), link_type, group, list(data))
 
 
+def _active_matches(db: DB, addr: InsteonAddress, link_type: int, group: int,
+                    button: int | None) -> list[LinkRecord]:
+    """Active records with this address/role/group; for responders (``button`` not
+    None) only the one whose data3 is that button — a keypad holds one responder
+    record per button for the same controller + group."""
+    search = _search(addr, link_type, group, [0, 0, 0])
+    search.type |= 0x80
+    found = db.find_record(search, 0xC2, True, True, False, True) or []
+    return [r for r in found if button is None or r.data[2] == button]
+
+
 def plan_add_link(db: DB, link_addr: InsteonAddress | str, group: int,
                   data: Sequence[int], is_controller: bool) -> list[LinkRecord]:
     """Add a controller/responder link, reusing an inactive slot or appending."""
@@ -40,8 +51,8 @@ def plan_add_link(db: DB, link_addr: InsteonAddress | str, group: int,
     data = list(data)
     link_type = _link_type(is_controller)
 
-    if db.find_active_record(_search(addr, link_type, group, data)) is not None:
-        return []  # already linked
+    if _active_matches(db, addr, link_type, group, None if is_controller else data[2]):
+        return []  # already linked (responders: this very button)
 
     rec = db.find_inactive_record(_search(addr, link_type, group, data), True, True, False)
     if rec is None:
@@ -61,14 +72,15 @@ def plan_add_link(db: DB, link_addr: InsteonAddress | str, group: int,
 
 
 def plan_remove_link(db: DB, link_addr: InsteonAddress | str, group: int,
-                     is_controller: bool,
-                     data: Sequence[int] = DEFAULT_LINK_DATA) -> list[LinkRecord]:
-    """Deactivate the matching active link record (clears valid + controller bits)."""
+                     is_controller: bool, button: int | None = None) -> list[LinkRecord]:
+    """Deactivate the matching active link record (clears valid + controller bits).
+    For responders ``button`` (data3) picks which button's record; None = the first."""
     addr = InsteonAddress(link_addr)
-    link_type = _link_type(is_controller, valid=False)
-    rec = db.find_active_record(_search(addr, link_type, group, list(data)))
-    if rec is None:
+    found = _active_matches(db, addr, _link_type(is_controller), group,
+                            None if is_controller else button)
+    if not found:
         return []
+    rec = found[0]
     return [LinkRecord(rec.offset, rec.addr, rec.type & 0x3F, rec.group, list(rec.data))]
 
 
@@ -78,10 +90,11 @@ def plan_modify_onlevel(db: DB, link_addr: InsteonAddress | str, group: int,
     """Rewrite the data (on-level, ramp-rate, button) of a matching active record."""
     addr = InsteonAddress(link_addr)
     data = [level, ramprate, button]
-    link_type = _link_type(is_controller)
-    rec = db.find_active_record(_search(addr, link_type, group, data))
-    if rec is None:
+    found = _active_matches(db, addr, _link_type(is_controller), group,
+                            None if is_controller else button)
+    if not found:
         return []
+    rec = found[0]
     return [LinkRecord(rec.offset, rec.addr, rec.type, rec.group, data)]
 
 

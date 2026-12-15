@@ -22,9 +22,17 @@ dist/
 # pre-write ALDB snapshots — keep the folder locally, just don't commit it.
 backend/data/
 /data/
+# demo (backend/demo): only the seed link databases are source; running the demo
+# writes logs/backups next to them (reset edits with `git checkout backend/demo`)
+backend/demo/state/*
+!backend/demo/state/aldb_working.yaml
+!backend/demo/state/aldb_baseline.yaml
 
 # --- Secrets: hub host + login/password live here ---
+# Every backend/config*.yaml is private (config.sim.yaml included: despite the
+# name it may hold real hub credentials) EXCEPT the published template.
 backend/config*.yaml
+!backend/config.example.yaml
 /config/config.yaml
 
 # --- OS / editor cruft ---

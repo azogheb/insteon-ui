@@ -38,10 +38,14 @@ export const api = {
   deviceOn: (name, level = 255) => http.post(`/devices/${name}/on`, { level }).then((r) => r.data),
   deviceOff: (name) => http.post(`/devices/${name}/off`).then((r) => r.data),
   deviceBeep: (name) => http.post(`/devices/${encodeURIComponent(name)}/beep`).then((r) => r.data),
+  remoteLink: (name, group = 1) => http.post(`/devices/${encodeURIComponent(name)}/remote-link`, { group }).then((r) => r.data),
   startLinking: (group = 1, mode = 'controller') => http.post('/system/linking/start', { group, mode }).then((r) => r.data),
   cancelLinking: () => http.post('/system/linking/cancel').then((r) => r.data),
   getKeyBeep: (name) => http.get(`/devices/${encodeURIComponent(name)}/keybeep`).then((r) => r.data),
   setKeyBeep: (name, on) => http.post(`/devices/${encodeURIComponent(name)}/keybeep`, { on }).then((r) => r.data),
+  getLedBrightness: (name) => http.get(`/devices/${encodeURIComponent(name)}/led-brightness`).then((r) => r.data),
+  setLedBrightness: (name, level) =>
+    http.post(`/devices/${encodeURIComponent(name)}/led-brightness`, { level }).then((r) => r.data),
   addDevice: (d) => http.post('/devices', d).then((r) => r.data),
   deleteDevice: (name) => http.delete(`/devices/${encodeURIComponent(name)}`).then((r) => r.data),
   renameDevice: (name, newName) =>
@@ -79,6 +83,8 @@ export const api = {
   aldbLevel: (body) => http.patch('/aldb/level', body).then((r) => r.data),
   getConfig: () => http.get('/config').then((r) => r.data),
   updateHub: (body) => http.put('/config/hub', body).then((r) => r.data),
+  sceneNames: () => http.get('/scene-names').then((r) => r.data),
+  setSceneName: (key, name) => http.put(`/scene-names/${encodeURIComponent(key)}`, { name }).then((r) => r.data),
   listScenes: () => http.get('/scenes').then((r) => r.data),
   saveScene: (scene) => http.post('/scenes', scene).then((r) => r.data),
   deleteScene: (name) => http.delete(`/scenes/${encodeURIComponent(name)}`).then((r) => r.data),

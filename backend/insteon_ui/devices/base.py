@@ -89,8 +89,9 @@ class Device:
     def plan_remove_controller(self, addr: InsteonAddress | str, group: int) -> list[LinkRecord]:
         return links.plan_remove_link(self.db, addr, group, True)
 
-    def plan_remove_responder(self, addr: InsteonAddress | str, group: int) -> list[LinkRecord]:
-        return links.plan_remove_link(self.db, addr, group, False)
+    def plan_remove_responder(self, addr: InsteonAddress | str, group: int,
+                              button: int | None = None) -> list[LinkRecord]:
+        return links.plan_remove_link(self.db, addr, group, False, button)
 
     def plan_remove_device(self, addr: InsteonAddress | str) -> list[LinkRecord]:
         return links.plan_remove_device(self.db, addr)

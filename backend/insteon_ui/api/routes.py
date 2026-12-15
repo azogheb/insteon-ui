@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,6 +35,16 @@ async def set_safe_mode(request: Request, body: schemas.SafeMode) -> schemas.Act
 async def linking_start(request: Request, body: schemas.LinkingStart) -> schemas.ActionResult:
     detail = await _mgr(request).start_linking(body.group, body.mode)
     return schemas.ActionResult(ok=detail.get("ok", False), detail=detail)
+
+
+@router.post("/devices/{name}/remote-link", response_model=schemas.ActionResult)
+async def remote_link(request: Request, name: str,
+                      body: schemas.RemoteLinkRequest) -> schemas.ActionResult:
+    """Hub linking mode + extended 0x09 to the device (no set button). Safe-mode guarded."""
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    detail = await mgr.remote_link(name, body.group)
+    return schemas.ActionResult(ok=bool(detail.get("linked")), detail=detail)
 
 
 @router.post("/system/linking/cancel", response_model=schemas.ActionResult)
@@ -161,6 +172,22 @@ async def set_key_beep(request: Request, name: str,
     return schemas.ActionResult(ok=True, detail=await mgr.set_key_beep(name, body.on))
 
 
+@router.get("/devices/{name}/led-brightness")
+async def get_led_brightness(request: Request, name: str) -> dict:
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    return await mgr.get_led_brightness(name)
+
+
+@router.post("/devices/{name}/led-brightness", response_model=schemas.ActionResult)
+async def set_led_brightness(request: Request, name: str,
+                             body: schemas.LedBrightnessUpdate) -> schemas.ActionResult:
+    mgr = _mgr(request)
+    _get_device_or_404(mgr, name)
+    detail = await mgr.set_led_brightness(name, body.level)
+    return schemas.ActionResult(ok=bool(detail.get("ok")), detail=detail)
+
+
 @router.post("/links", response_model=schemas.ActionResult)
 async def create_link(request: Request, body: schemas.LinkRequest) -> schemas.ActionResult:
     mgr = _mgr(request)
@@ -240,6 +267,23 @@ async def get_config(request: Request) -> dict:
 async def update_hub(request: Request, body: schemas.HubUpdate) -> schemas.ActionResult:
     hub = await _mgr(request).update_hub(**body.model_dump(exclude_none=True))
     return schemas.ActionResult(ok=True, detail=hub)
+
+
+@router.get("/scene-names")
+async def list_scene_names(request: Request) -> dict[str, str]:
+    """User names for network scenes, keyed "<controller address>|<group>"."""
+    return _mgr(request).scene_names
+
+
+@router.put("/scene-names/{key}", response_model=schemas.ActionResult)
+async def set_scene_name(
+    request: Request, key: str, body: schemas.SceneNameIn
+) -> schemas.ActionResult:
+    if not re.match(schemas.SCENE_KEY_PATTERN, key) or int(key.split("|")[1]) > 255:
+        raise HTTPException(status_code=422, detail="key must be '<AA.BB.CC>|<group 0-255>'")
+    addr, group = key.split("|")
+    _mgr(request).set_scene_name(f"{addr.upper()}|{int(group)}", body.name)
+    return schemas.ActionResult(ok=True)
 
 
 @router.get("/scenes", response_model=list[Scene])
@@ -359,7 +403,7 @@ async def aldb_upsert_record(request: Request, body: schemas.RecordUpsert) -> sc
     original = None
     if body.original is not None:
         o = body.original
-        original = (o.address, o.group, o.is_controller)
+        original = (o.address, o.group, o.is_controller, o.button)
     try:
         mgr.edit_upsert_record(body.device, body.address, body.group, body.is_controller,
                                body.data, original)
@@ -370,7 +414,8 @@ async def aldb_upsert_record(request: Request, body: schemas.RecordUpsert) -> sc
 
 @router.delete("/aldb/record", response_model=schemas.ActionResult)
 async def aldb_remove_record(request: Request, body: schemas.RecordRemove) -> schemas.ActionResult:
-    _mgr(request).edit_remove_record(body.device, body.address, body.group, body.is_controller)
+    _mgr(request).edit_remove_record(body.device, body.address, body.group, body.is_controller,
+                                     body.button)
     return schemas.ActionResult(ok=True)
 
 
