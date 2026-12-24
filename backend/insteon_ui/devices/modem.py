@@ -119,6 +119,13 @@ class Modem(Device):
     def get_next_all_link_record_msg(self) -> Msg:
         return make_message("GetNextALLLinkRecord")
 
+    def read_memory_msg(self, top: int) -> Msg:
+        """Read the 8-byte link record whose highest address is ``top``."""
+        msg = make_message("ReadMemory")
+        msg.set_byte("memHigh", ((top - 7) >> 8) & 0xFF)
+        msg.set_byte("memLow", (top - 7) & 0xFF)
+        return msg
+
     # --- bulk planners (over the downloaded modem DB) ---------------------
     def plan_remove_device(self, addr: InsteonAddress | str) -> list[Msg]:
         """Delete every active modem record for an address."""
