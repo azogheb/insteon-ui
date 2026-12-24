@@ -40,21 +40,33 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
 ### `aldb_service.read_device_db_streaming(conn, device, *, budget, silence, seed, on_record)`
 - Register a listener that parses every `0x51`, dedups by offset into `found`, and
   timestamps the last NEW offset.
-- Kick the bulk `0x2f` dump. Loop until **stop record seen** (a record with the
-  high-water bit clear) or **budget** exhausted. If no new record for `silence`
-  seconds, **re-kick** the dump.
+- Kick the bulk `0x2f` dump and collect until the list is whole. When no record, new or
+  known, comes for `silence` seconds, ask for the missing records one at a time, from the
+  highest gap down. If one doesn't come, or more than 20 are missing, **re-kick** the dump.
+  A read that starts from a `seed` asks for missing records before the first dump too.
+- The wait doubles after each silence, until a new record arrives. Many dump requests in a
+  row made a real keypad send nothing but bare ACKs for a while.
 - Early-exit the instant the stop record arrives → small devices finish in ~1s
   (the sim dumps everything at once, so tests stay fast).
 - `on_record(count, offset, is_stop)` fires on each NEW offset → per-record progress.
 - `seed` lets a re-read start from records already known (cheap convergence, and
   lets a genuinely lossy device still benefit from union-across-reads).
-- Completion flag = **stop record was seen** (authoritative), not `chain_ok` alone
-  (a gap-free prefix without a stop can still be truncated).
+- A record that the device sends now replaces the seeded one in the same slot.
+- Completion flag = **no gap from the top (`0x0FFF`) down to the first stop record**.
+  A gap-free prefix without a stop can still be truncated, and a stop alone can sit
+  below a gap. Slots below the first stop are not part of the list and are left out.
+- **The stop is asked for once more on every read.** A wrong one would cut off real links,
+  and the next write would then overwrite them. If the answer is a link, a third one decides.
+  Without an answer the stop counts, unless there are records below it.
 
 ### Budgets
-- Default `budget` scaled from the device's known/expected size when we have it,
-  else a generous fixed cap (~70s). `silence=3.5s` (probe-measured worst inter-record
-  gap ~2.1s; 3.5s avoids false re-kicks while catching true drops).
+- `budget` (70s): give up once the device is quiet and this long has passed without a NEW
+  record. A dump that is under way is not cut short, so ~300 links (several minutes) are
+  read to the end.
+- `limit` (600s) caps the whole read. A full list of 512 slots takes ~8.5 minutes at
+  1 record/s.
+- `silence=3.5s` (probe-measured worst inter-record gap ~2.1s; 3.5s avoids false
+  re-kicks while catching true drops).
 
 ### Per-device expected record count (progress + completeness)
 - After a complete read (stop seen), persist `expected_records` per device in the
