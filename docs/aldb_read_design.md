@@ -58,7 +58,14 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
 - `on_record(count, offset, is_stop)` fires on each NEW offset → per-record progress.
 - `seed` lets a re-read start from records already known (cheap convergence, and
   lets a genuinely lossy device still benefit from union-across-reads).
-- A record that the device sends now replaces the seeded one in the same slot.
+- A record that the device sends now replaces the seeded one in the same slot, if its
+  checksum is right. A garbled one must not replace a link. Without a checksum, the device
+  has to send the same twice, the second time when asked for that slot.
+- **A seeded list can be from before the device was linked anew.** A real keypad answers
+  single reads below its end mark with zeros, which read as an end mark, so the old links
+  would come out as a complete list. The first and the last of them are therefore asked for
+  again. Once a seeded link turns out to be wrong, none counts before the device sends it
+  again. A single link changed in the middle is not noticed; the next full read shows it.
 - Completion flag = **no gap from the top (`0x0FFF`) down to the first stop record**.
   A gap-free prefix without a stop can still be truncated, and a stop alone can sit
   below a gap. Slots below the first stop are not part of the list and are left out.

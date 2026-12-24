@@ -77,19 +77,8 @@ def _record_from(m: Msg, device: Device) -> tuple[LinkRecord, bool] | None:
     return rec, is_last
 
 
-def _first_gap(records: dict[int, LinkRecord]) -> int | None:
-    """The highest slot still missing, or ``None`` once every slot from the top down
-    to the first stop record is there."""
-    offset = 0x0FFF
-    while (rec := records.get(offset)) is not None:
-        if not rec.is_high_water():
-            return None
-        offset -= 8
-    return offset
-
-
 #: Missing records to ask for one at a time before requesting the whole list again.
-#: Each takes 1-2 s, so this is less than half of a read's default budget.
+#: Each takes 0.4 to 2 s, so this is less than half of a read's default budget.
 MAX_SINGLE_READS = 20
 
 #: How many times ``silence`` a dump may pause (14 s by default) while something missing is
@@ -137,12 +126,20 @@ async def read_device_db_streaming(
     links, so the device is asked for that slot once more. If it doesn't answer, the
     stop counts unless there are records below it.
 
+    A saved list can be from before the device was linked anew. Its old links would even
+    end properly, because devices send zeros for the slots below their list. So the first
+    and the last of them are asked for again. If a saved link turns out to be wrong, none
+    counts before the device has sent it again.
+
     Only sound records sent by this device count (see :func:`_record_from`). Records
     without a checksum are held as ``unproven``: they are dropped if the device turns
     out to send checksums, and accepted if it goes quiet without having sent one.
     """
     found: dict[int, LinkRecord] = dict(seed or {})
-    saved = set(found)  # not sent in this read: what the device sends now replaces them
+    saved = set(found)  # those the device hasn't sent in this read
+    disputed: dict[int, LinkRecord] = {}  # what it sent instead, but without a checksum
+    checked = False  # the first and the last of them are still right
+    outdated = False  # one of them was wrong: the others count as missing
     unproven: set[int] = set()
     quiet = False  # nothing has arrived for ``wait`` seconds
     wait = silence
@@ -150,6 +147,7 @@ async def read_device_db_streaming(
     nack: dict[str, int] = {}
     asked: int | None = None  # the stop record's slot, once asked for again
     confirmed: int | None = None  # the same, once the device has sent it again
+    requested = False  # a dump, in this read
     dumping = False  # a requested dump may still be sending
     position = 0x1007  # the last slot it sent; above the top if it hasn't started
     asked_alone: set[int] = set()  # a record from these slots doesn't have to be the dump
@@ -158,19 +156,43 @@ async def read_device_db_streaming(
     device.last_aldb_nack = None  # set below if the device refuses the request
     device.last_aldb_unreachable = False
 
-    def stop() -> int:
-        return max(o for o, r in found.items() if not r.is_high_water())
+    def missing(offset: int) -> bool:
+        return (offset not in found or offset in disputed
+                or (outdated and offset in saved))
+
+    def first_gap() -> int | None:
+        """The highest slot still missing, or ``None`` once every slot from the top down
+        to the first stop record is there."""
+        offset = 0x0FFF
+        while not missing(offset):
+            if not found[offset].is_high_water():
+                return None
+            offset -= 8
+        return offset
+
+    def stop() -> int | None:
+        return max((o for o, r in found.items() if not r.is_high_water() and not missing(o)),
+                   default=None)
 
     def complete() -> bool:
-        if _first_gap(found) is not None or (unproven and not quiet):
+        if first_gap() is not None or (unproven and not quiet):
             return False
-        return stop() == confirmed or stop() == asked == min(found)
+        end = stop()
+        if any(o > end for o in saved) and not (checked or (requested and quiet)):
+            return False
+        if end in saved and end != confirmed and not quiet:
+            return False
+        # Saved records don't speak against a stop that the device has sent now.
+        sent_now = end not in saved and end not in unproven
+        return end == confirmed or (end == asked and not any(
+            o < end and not (sent_now and o in saved) for o in found))
 
     def something_ahead() -> bool:
         """Will the dump, if it goes on, get to a slot that is still missing?"""
-        if all(r.is_high_water() for r in found.values()):
-            return True  # the end mark at least
-        return any(o not in found for o in range(stop(), position, 8))
+        end = stop()
+        if end is None or (end in saved and end != confirmed and end < position):
+            return True  # the end mark; a saved one may be a link by now
+        return any(missing(o) for o in range(end, position, 8))
 
     def patience() -> float:
         """How long the device may be silent from ``since`` on."""
@@ -181,10 +203,19 @@ async def read_device_db_streaming(
         return normal
 
     async def request_dump() -> None:
-        nonlocal dumping, position, since
-        dumping, position = True, 0x1007
+        nonlocal requested, dumping, position, since
+        requested = dumping = True
+        position = 0x1007
         await conn.send(device.aldb_query_msg())
         since = time.monotonic()
+
+    def drop_saved(offset: int) -> None:
+        """The device has something else in this slot."""
+        nonlocal outdated
+        saved.discard(offset)
+        disputed.pop(offset, None)
+        # a link in place of the end mark only means that the list has grown
+        outdated |= found.pop(offset).is_high_water()
 
     def listener(m: Msg) -> None:
         nonlocal unreachable, last_new, quiet, wait, dumping, position, since
@@ -218,10 +249,15 @@ async def read_device_db_streaming(
             for offset in unproven:
                 del found[offset]
             unproven.clear()
+            disputed.clear()
         if rec.offset in saved:
-            saved.discard(rec.offset)
-            if found[rec.offset] != rec:
-                del found[rec.offset]
+            if found[rec.offset] == rec:
+                saved.discard(rec.offset)
+                disputed.pop(rec.offset, None)
+            elif _checksum_ok(m):
+                drop_saved(rec.offset)
+            else:  # a garbled one must not replace it
+                disputed[rec.offset] = rec
         if rec.offset not in found:
             found[rec.offset] = rec
             last_new = time.monotonic()
@@ -241,23 +277,41 @@ async def read_device_db_streaming(
         """Ask for one record. The listener stores it if the slot is still missing."""
         nonlocal since
         asked_alone.add(offset)
-        rec, was_dumping = None, dumping
+        rec, was_dumping, before = None, dumping, disputed.get(offset)
         for _ in range(3):
             rec = await read_one_record(conn, device, offset, retries=1,
                                         timeout=min(silence, 2.0))
             since = time.monotonic()
             if rec is not None or dumping > was_dumping:
                 break
+        if rec is not None and rec == before == disputed.get(offset):
+            drop_saved(offset)  # the same again, so it isn't garbled
+            found[offset] = rec
+            unproven.add(offset)
         return rec
 
     async def ask_for_missing() -> None:
         """Until one doesn't come in time, or a dump that seemed to have ended goes on."""
         for _ in range(MAX_SINGLE_READS):
-            gap = _first_gap(found)
+            gap = first_gap()
             if gap is None or nack or time.monotonic() >= started + limit:
                 break
             if await read_slot(gap) is None or dumping:
                 break
+
+    async def check_saved() -> None:
+        nonlocal checked
+        for pick in (max, min):
+            left = [o for o in saved if o > stop()]
+            if left:
+                await read_slot(pick(left))
+                if nack or first_gap() is not None:
+                    return
+                if pick(left) in saved:  # no answer: the whole list will show it
+                    if not requested:
+                        await request_dump()
+                    return
+        checked = True
 
     async def ask_for_stop() -> None:
         nonlocal asked, confirmed
@@ -267,23 +321,27 @@ async def read_device_db_streaming(
             # A link: one of the two is wrong, and a third answer decides. Without one
             # the slot stays missing.
             found.pop(offset, None)
-            unproven.discard(offset)
+            for slots in (unproven, saved):
+                slots.discard(offset)
+            disputed.pop(offset, None)
             rec = await read_slot(offset)
         if rec is not None and not rec.is_high_water():
             confirmed = offset
+        if first_gap() is None and not nack:
+            await check_saved()
 
     conn.add_listener(listener)
     try:
         if found:
             await ask_for_missing()
-        if _first_gap(found) is not None and not nack:
+        if first_gap() is not None and not nack:
             logger.debug("ALDB {}: sending bulk dump request (budget={}s)",
                          device.address, budget)
             await request_dump()
         while not complete() and not nack and (now := time.monotonic()) < started + limit:
             if unreachable >= 3 and not found:
                 break  # hub gave up 3x, nothing received — device is dead/absent
-            if _first_gap(found) is None and stop() not in (asked, confirmed):
+            if first_gap() is None and stop() not in (asked, confirmed):
                 await ask_for_stop()
                 continue
             silent_until, until = conn.stream.silent_until, since + patience()
@@ -300,13 +358,13 @@ async def read_device_db_streaming(
                 break
             if not unreachable:  # else the requests don't even get there
                 wait *= 2
-            if _first_gap(found) is not None and found:
+            if first_gap() is not None and found:
                 await ask_for_missing()
-                if dumping or _first_gap(found) is None:
+                if dumping or first_gap() is None:
                     continue
             if time.monotonic() >= last_new + budget:
                 break
-            if _first_gap(found) is None:
+            if first_gap() is None:
                 asked = None  # records below an unconfirmed stop: ask again
             elif not nack:
                 logger.debug("ALDB {}: silent, re-kicking dump ({} records so far)",
