@@ -34,6 +34,10 @@ NACK_REASONS = {
 }
 
 
+class ModemReadError(RuntimeError):
+    """The modem's link DB could not be read reliably."""
+
+
 def _is_ack_of_direct(m: Msg) -> bool:
     # 0x50 only: the hub's 0x5C failure report mimics ACK flags but means
     # the device did NOT answer.
@@ -325,9 +329,9 @@ async def read_modem_db(conn: HubConnection, modem: Modem, timeout: float = 5.0,
     A real hub is lossy: a dropped GetNext (or its 0x57 reply) would otherwise
     truncate the whole walk on the first miss — the classic "discovery only found
     one device" symptom. So each step is retried up to ``retries`` times on
-    silence before we accept end-of-list. The modem advances its own record
-    cursor per processed GetNext, so a retry at worst re-requests / skips a single
-    record rather than stopping the walk.
+    silence, and then the walk fails with :class:`ModemReadError`: the list so far
+    could be short. The modem advances its own record cursor per processed GetNext,
+    so a retry can skip a record (see :func:`read_modem_db_stable`).
     """
     db = DB()
 
@@ -350,10 +354,8 @@ async def read_modem_db(conn: HubConnection, modem: Modem, timeout: float = 5.0,
             logger.debug("modem DB walk: {} silent (try {}/{}), retrying",
                          step, attempt, retries)
         if reply is None:
-            logger.warning("modem DB walk: {} gave up after {} silent tries — "
-                           "list may be TRUNCATED at {} record(s)",
-                           step, retries, db.get_number_of_records())
-            break
+            raise ModemReadError(f"the hub stopped answering after "
+                                 f"{db.get_number_of_records()} link(s); try again")
         if reply.get_command_number() != 0x57:
             logger.debug("modem DB walk: end-of-list (NAK) after {} record(s)",
                          db.get_number_of_records())
@@ -364,7 +366,6 @@ async def read_modem_db(conn: HubConnection, modem: Modem, timeout: float = 5.0,
                      rec.addr, rec.group, rec.type, rec.data)
         msg = modem.get_next_all_link_record_msg()
         step = "GetNext"
-    modem.db = db
     n_addr = len({str(r.addr) for r in db.get_active_records_as_array()})
     logger.info("modem DB: {} record(s), {} distinct device address(es)",
                 db.get_number_of_records(), n_addr)
@@ -382,9 +383,9 @@ async def read_modem_db_stable(conn: HubConnection, modem: Modem, attempts: int 
 
     The walk is one GetNext per record, and other traffic on the hub (e.g. the UI's
     status polls) can make a step drop or skip a record, so a single walk can come
-    back short or garbled (seen on the real hub 2026-12-14). Write planning and the
-    post-write baseline must not trust such a read. Returns the agreed DB, or the
-    last one with a warning if no two walks agreed."""
+    back short or garbled (seen on the real hub 2026-12-14). Nothing should be shown,
+    saved or planned from such a read, so :class:`ModemReadError` is raised if no two
+    walks agreed."""
     read = read or read_modem_db
     prev = None
     for i in range(attempts):
@@ -393,10 +394,11 @@ async def read_modem_db_stable(conn: HubConnection, modem: Modem, attempts: int 
         if prev is not None and sig == prev:
             if i > 1:
                 logger.info("modem DB: stable after {} walks", i + 1)
+            modem.db = db
             return db
         prev = sig
-    logger.warning("modem DB: {} walks never agreed — using the last one", attempts)
-    return db
+    raise ModemReadError(
+        f"the hub's link database read differently {attempts} times in a row; try again")
 
 
 async def apply_device_plan(conn: HubConnection, device: Device,
