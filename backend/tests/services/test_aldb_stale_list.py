@@ -3,6 +3,7 @@
 import pytest
 
 from insteon_ui.services import aldb_service
+from insteon_ui.services.manager import InsteonManager
 from insteon_ui.services.scenes import Scene, SceneMember
 
 HUB = "11.11.11"
@@ -129,6 +130,7 @@ def cut_reads(monkeypatch, *missing):
         db, _ = await read(conn, device, **kw)
         for offset in missing:
             db.records.pop(offset, None)
+        device.last_aldb_complete = False
         return db, False
 
     monkeypatch.setattr(aldb_service, "read_device_db_streaming", cut)
@@ -175,6 +177,16 @@ async def test_an_incomplete_read_of_an_unknown_device_is_not_saved(manager, lam
     assert "lamp" not in mgr.raw_dbs
 
 
+async def test_an_incomplete_read_is_not_taken_for_a_complete_one(manager, lamp, monkeypatch):
+    """The reader can know better, even if the records look like a whole list."""
+    mgr, _ = manager
+    mgr.read_status["lamp"] = False
+    cut_reads(monkeypatch)
+    assert await mgr.remove_link_record("lamp", HUB, 1, True) == 1
+    assert mgr.read_status["lamp"] is False
+    assert [row["in_use"] for row in mgr.aldb_rows("lamp")["rows"]] == [False, False]
+
+
 # --- links added on the device, or by another program ----------------------
 
 @pytest.mark.parametrize("now", [[1, 7], [1, 7, 8], [1, None, 8]])
@@ -196,6 +208,42 @@ async def test_a_link_the_app_has_not_read_is_not_overwritten(manager, lamp, now
     assert "error" not in result
     await write_twice(mgr)
     assert sorted(links(lamp)) == sorted([*filter(None, now), 9])
+
+
+async def fails(conn, device, **kw):
+    raise OSError("the hub is gone")
+
+
+@pytest.mark.parametrize("missing", [SLOTS[1:], SLOTS, None],
+                         ids=["incomplete", "no answer", "error"])
+async def test_a_failed_read_keeps_an_outdated_list_and_the_changes(manager, lamp, monkeypatch,
+                                                                    missing):
+    mgr, _ = manager
+    fill(lamp, 1, 7)
+    before = list(lamp.records)
+    mgr.edit_link("lamp", "modem", 9)
+    await mgr.write_device("lamp")
+    rows = mgr.aldb_rows("lamp")["rows"]
+    with monkeypatch.context() as m:
+        if missing:
+            cut_reads(m, *missing)
+        else:
+            m.setattr(aldb_service, "read_device_db_streaming", fails)
+        result = await mgr.read_device("lamp")
+    assert not result["sane"] and result["error"]
+    for saved in (mgr, InsteonManager(mgr.config)):  # also after a restart
+        assert saved.aldb_rows("lamp")["rows"] == rows
+        assert saved.device_pending("lamp") == 1
+
+    result = await mgr.write_device("lamp")  # still outdated
+    assert result["writes"] == 0 and "read" in result["error"]
+    assert lamp.records == before
+
+    assert (await mgr.read_device("lamp"))["sane"]
+    assert [r["group"] for r in mgr.working_records("lamp")["records"]] == [1, 7]
+    mgr.edit_link("lamp", "modem", 9)
+    await write_twice(mgr)
+    assert links(lamp) == [1, 7, 9]
 
 
 async def test_a_free_slot_that_was_filled_is_not_overwritten(manager, lamp):

@@ -505,7 +505,7 @@ class InsteonManager:
         n = 0
         if await aldb_service.check_unused_slots(conn, dev, ops):
             n = await aldb_service.apply_device_plan(conn, dev, ops)
-        if dev.db.is_sane():
+        if dev.last_aldb_complete:
             self.raw_dbs[dev.name] = dev.db
             self.read_status[dev.name] = True
             self.stale_lists.discard(dev.name)
@@ -948,10 +948,10 @@ class InsteonManager:
         is_stop)`` fires per new record for progress."""
         conn = self._require_conn()
         dev = self.devices[name]
-        if name in self.stale_lists:
-            self.stale_lists.discard(name)
-            if self.raw_dbs[name].is_sane():  # else it's only incomplete: read on from there
-                del self.raw_dbs[name]
+        outdated = None
+        if name in self.stale_lists and self.raw_dbs[name].is_sane():
+            # Not a seed for this read. An incomplete list is: read on from there.
+            outdated = self.raw_dbs.pop(name)
         try:
             if isinstance(dev, Modem):
                 db = await aldb_service.read_modem_db_stable(conn, dev)
@@ -967,6 +967,9 @@ class InsteonManager:
             if complete:  # remember the size for next time's progress + as a hint
                 self.expected_records[name] = db.get_number_of_records()
                 self._save_hints()
+            elif outdated is not None:
+                raise ValueError("incomplete read, the saved links were kept")
+            self.stale_lists.discard(name)
             self._save_raw_dbs()  # persist offsets so writes survive a restart
             links = worktree.links_from_db(db)
             self.working[name] = self._copy_links(links)
@@ -978,6 +981,9 @@ class InsteonManager:
             self.read_status[name] = False
             return {"name": name, "links": len(self.working.get(name, [])),
                     "sane": False, "records": 0, "error": str(e)}
+        finally:
+            if outdated is not None and name in self.stale_lists:  # no better list: put it back
+                self.raw_dbs[name] = dev.db = outdated
 
     @hub_op("long")
     async def read_all(self, only: list[str] | None = None) -> dict:

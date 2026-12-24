@@ -80,6 +80,7 @@ async def read_device_db_streaming(
     unreachable = 0  # hub 0x5C failure reports for our 0x2F request
     device.last_aldb_nack = None  # set below if the device refuses the request
     device.last_aldb_unreachable = False
+    device.last_aldb_complete = False
 
     def complete() -> bool:
         return _db_from(found).is_sane()
@@ -169,6 +170,7 @@ async def read_device_db_streaming(
     logger.debug("ALDB {}: read done — {} records, sane={} (offsets {})",
                  device.address, db.get_number_of_records(), sane,
                  [f"{o:#06x}" for o in sorted(found, reverse=True)])
+    device.last_aldb_complete = sane
     return db, sane
 
 
