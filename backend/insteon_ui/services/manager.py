@@ -35,6 +35,10 @@ from .scenes import Scene
 from .worktree import LogicalLink
 
 
+class IncompleteRead(ValueError):
+    """A write that needs a device's whole link list, and the last read didn't get it."""
+
+
 def _busy_setting(name: str, field: str) -> dict:
     """A device-setting read skipped because the hub is busy: value unknown."""
     return {"name": name, "supported": True, field: None, "busy": True}
@@ -389,6 +393,16 @@ class InsteonManager:
             return await aldb_service.read_modem_db(conn, dev)
         return await aldb_service.read_device_db(conn, dev)
 
+    async def _read_before_adding(self, dev: Device) -> None:
+        """Read a remote device's whole list, or raise. A new link goes where the list
+        ends, and after an incomplete read that place can hold a real link."""
+        if isinstance(dev, Modem):
+            return  # adds by itself, wherever it has room
+        _, complete = await aldb_service.read_device_db_streaming(self._require_conn(), dev)
+        if not complete:
+            raise IncompleteRead(f"no link added: the read of {dev.name} was incomplete, "
+                                 "try again")
+
     async def _add_side(self, dev: Device, other: Device, group: int,
                         controller: bool, data) -> int:
         conn = self._require_conn()
@@ -399,7 +413,6 @@ class InsteonManager:
             msg = (dev.add_controller_msg(other.address, group) if controller
                    else dev.add_responder_msg(other.address, group, data))
             return await aldb_service.apply_modem_msgs(conn, [msg])
-        await aldb_service.read_device_db(conn, dev)
         ops = (dev.plan_add_controller(other.address, group, data) if controller
                else dev.plan_add_responder(other.address, group, data))
         if ops:
@@ -428,6 +441,8 @@ class InsteonManager:
         self._guard_writable()
         ctrl = self.get_device(controller)
         resp = self.get_device(responder)
+        for dev in (ctrl, resp):  # both, before writing to either
+            await self._read_before_adding(dev)
         c = await self._add_side(ctrl, resp, group, True, controller_data)
         r = await self._add_side(resp, ctrl, group, False, responder_data)
         return {"controller_writes": c, "responder_writes": r}
@@ -1038,7 +1053,8 @@ class InsteonManager:
         recs = db.get_records_as_array()  # sorted by offset, descending
         stop = next((r.offset for r in recs if not r.is_high_water()), None)
         return {
-            "device": name, "loaded": True, "complete": db.is_sane(),
+            "device": name, "loaded": True,
+            "complete": db.is_sane() and self.read_status.get(name, True),
             "count": len(recs),
             "stop_offset": f"{stop:#06x}" if stop is not None else None,
             "rows": [self._row_from_record(r) for r in recs],
@@ -1057,8 +1073,8 @@ class InsteonManager:
         dev = self.get_device(name)
         conn = self._require_conn()
         db = self.raw_dbs.get(name)
-        if db is None or not db.is_sane():
-            raise ValueError(
+        if db is None or not db.is_sane() or not self.read_status.get(name, True):
+            raise IncompleteRead(
                 "refusing to edit the ALDB: no complete (sane) read for this device — "
                 "Read it fully first")
         modem = str(self.config.modem_address).upper()
@@ -1312,11 +1328,19 @@ class InsteonManager:
         if prev is not None and prev.is_sane():
             dev.db = prev
         else:
-            dev.db = await aldb_service.read_device_db(conn, dev)
+            dev.db, self.read_status[name] = await aldb_service.read_device_db_streaming(
+                conn, dev)
             self.raw_dbs[name] = dev.db
         self._autosnapshot({dev.name: dev.db})
         for i, op in enumerate(ops):
             link, act = op["link"], op["action"]
+            if act == "add" and not self.read_status.get(name, True):
+                # It would go where the list we know ends. That can be a real link by now.
+                logger.warning("ALDB {}: link to {} not added, the last read was incomplete",
+                               name, link.addr)
+                if on_progress:
+                    on_progress(i + 1, total)
+                continue
             if act == "add":
                 plan = (dev.plan_add_controller(link.addr, link.group, link.data)
                         if link.controller
@@ -1349,6 +1373,8 @@ class InsteonManager:
                 await conn.send(dev.beep())
         # Baseline = the device's real state now (last read + successfully-written
         # records). Anything that failed still differs from working and stays pending.
-        self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
+        # Links that an incomplete read happened to find are no reason to change it.
+        if written or self.read_status.get(name, True):
+            self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
         self._save_raw_dbs()
         return written
