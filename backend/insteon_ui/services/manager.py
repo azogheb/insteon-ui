@@ -1284,6 +1284,12 @@ class InsteonManager:
         """How many un-written changes this device has."""
         return len(worktree.diff(self.working.get(name, []), self.baseline.get(name, [])))
 
+    def _rebase(self, name: str, links: list[LogicalLink]) -> None:
+        """The device holds ``links`` now: only the user's own changes stay pending."""
+        self.working[name] = self._copy_links(worktree.rebase(
+            self.working.get(name, []), self.baseline.get(name, []), links))
+        self.baseline[name] = self._copy_links(links)
+
     async def _write_device_links(self, name: str, on_progress=None) -> int:
         dev = self.get_device(name)
         conn = self._require_conn()
@@ -1298,8 +1304,8 @@ class InsteonManager:
             self._autosnapshot({dev.name: dev.db})
             # diff against what the hub holds NOW, not the stored baseline (which may
             # be stale or from an earlier garbled read)
-            self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
-            ops = worktree.diff(self.working.get(name, []), self.baseline[name])
+            self._rebase(name, worktree.links_from_db(dev.db))
+            ops = worktree.diff(self.working[name], self.baseline[name])
             total = len(ops)
             # Planned as a whole: the modem's delete can't target a role (see
             # Modem.plan_write), so ops on one (address, group) can't run one by one.
@@ -1325,12 +1331,20 @@ class InsteonManager:
         # write; only read now if we have no sane copy. (Caller runs us under
         # _fast_poll, so any read here polls fast and actually completes.)
         prev = self.raw_dbs.get(name)
+        missed = []
         if prev is not None and prev.is_sane():
             dev.db = prev
         else:
             dev.db, self.read_status[name] = await aldb_service.read_device_db_streaming(
                 conn, dev)
             self.raw_dbs[name] = dev.db
+            if not self.read_status[name]:  # it says nothing about links it didn't get
+                found = {link.key() for link in worktree.links_from_db(dev.db)}
+                missed = [link for link in self.baseline.get(name, [])
+                          if link.key() not in found]
+        self._rebase(name, worktree.links_from_db(dev.db) + missed)
+        ops = worktree.diff(self.working[name], self.baseline[name])
+        total = len(ops)
         self._autosnapshot({dev.name: dev.db})
         for i, op in enumerate(ops):
             link, act = op["link"], op["action"]
@@ -1373,8 +1387,6 @@ class InsteonManager:
                 await conn.send(dev.beep())
         # Baseline = the device's real state now (last read + successfully-written
         # records). Anything that failed still differs from working and stays pending.
-        # Links that an incomplete read happened to find are no reason to change it.
-        if written or self.read_status.get(name, True):
-            self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
+        self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db) + missed)
         self._save_raw_dbs()
         return written
