@@ -1328,20 +1328,24 @@ class InsteonManager:
             return max(0, total - len(remaining))
         # Remote device: writes need each record's real ALDB offset. Reuse the last
         # complete read (persisted across restarts) so we DON'T re-read ~50s every
-        # write; only read now if we have no sane copy. (Caller runs us under
-        # _fast_poll, so any read here polls fast and actually completes.)
+        # write; only read now if we have no sane copy, or if reading it again failed: a
+        # slot can hold another link by now. (Caller runs us under _fast_poll, so any
+        # read here polls fast and actually completes.)
         prev = self.raw_dbs.get(name)
         missed = []
-        if prev is not None and prev.is_sane():
+        saved = prev is not None and prev.is_sane()
+        if saved and self.read_status.get(name, True):
             dev.db = prev
         else:
             dev.db, self.read_status[name] = await aldb_service.read_device_db_streaming(
                 conn, dev)
-            self.raw_dbs[name] = dev.db
+            if self.read_status[name] or not saved:
+                self.raw_dbs[name] = dev.db
             if not self.read_status[name]:  # it says nothing about links it didn't get
                 found = {link.key() for link in worktree.links_from_db(dev.db)}
                 missed = [link for link in self.baseline.get(name, [])
                           if link.key() not in found]
+        before = {rec.offset: rec for rec in dev.db.get_records_as_array()}
         self._rebase(name, worktree.links_from_db(dev.db) + missed)
         ops = worktree.diff(self.working[name], self.baseline[name])
         total = len(ops)
@@ -1388,5 +1392,8 @@ class InsteonManager:
         # Baseline = the device's real state now (last read + successfully-written
         # records). Anything that failed still differs from working and stays pending.
         self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db) + missed)
+        for rec in dev.db.get_records_as_array():
+            if rec != before.get(rec.offset):  # written: also in a saved list that we kept
+                self.raw_dbs[name].put_record(rec)
         self._save_raw_dbs()
         return written

@@ -123,3 +123,49 @@ def test_the_api_answers_409(tmp_path, monkeypatch):
         r = client.post("/api/links", json={
             "controller": "lamp", "responder": "modem", "group": 9})
     assert r.status_code == 409 and "incomplete" in r.json()["detail"]
+
+
+@pytest.fixture
+async def reused(manager, lamp):
+    """The app has two links saved. The second was deleted elsewhere since and its slot
+    used for another one, and reading the lamp again failed. The user removes the second."""
+    mgr, sim = manager
+    lamp.dump_order = lambda: lamp.records
+    lamp.records = [(0xFFF, 0xE2, 1, HUB, [3, 28, 1]), (0xFF7, 0xE2, 5, FAN, [3, 28, 5]),
+                    (0xFEF, *END)]
+    assert (await mgr.read_device("lamp"))["sane"]
+    lamp.records[1] = (0xFF7, 0xE2, 7, FAN, [3, 28, 7])
+    lamp.dump_order = lambda: []
+    assert not (await mgr.read_device("lamp"))["sane"]
+    mgr.edit_remove_record("lamp", str(FAN), 5, True)
+    return lamp
+
+
+async def test_a_removal_does_not_hit_a_link_that_took_the_slot(manager, reused):
+    mgr, _ = manager
+    before = list(reused.records)
+    reused.dump_order = lambda: reused.records  # it answers again
+    assert (await mgr.write_device("lamp"))["writes"] == 0
+    assert reused.records == before
+    assert mgr.device_pending("lamp") == 0
+    assert [r["group"] for r in mgr.working_records("lamp")["records"]] == [1, 7]
+
+
+async def test_the_saved_list_is_kept_if_it_can_not_be_read_before_a_write(manager, reused):
+    mgr, _ = manager
+    before = list(reused.records)
+    assert (await mgr.write_device("lamp"))["writes"] == 0
+    assert reused.records == before
+    assert mgr.device_pending("lamp") == 1 and mgr.aldb_rows("lamp")["count"] == 3
+
+
+async def test_what_was_written_is_saved_after_an_incomplete_read(manager, reused):
+    """The read before the write gets only the record to remove."""
+    mgr, _ = manager
+    reused.records[1] = (0xFF7, 0xE2, 5, FAN, [3, 28, 5])
+    reused.dump_order = lambda: reused.records[1:2]
+    assert (await mgr.write_device("lamp"))["writes"] == 1
+    assert mgr.device_pending("lamp") == 0
+    rows = mgr.aldb_rows("lamp")
+    assert rows["count"] == 3 and not rows["complete"]
+    assert not mgr.raw_dbs["lamp"].record_at(0xFF7).is_valid()
