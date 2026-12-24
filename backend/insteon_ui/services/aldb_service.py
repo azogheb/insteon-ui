@@ -78,7 +78,9 @@ def _record_from(m: Msg, device: Device) -> tuple[LinkRecord, bool] | None:
 
 
 #: Missing records to ask for one at a time before requesting the whole list again.
-#: Each takes 0.4 to 2 s, so this is less than half of a read's default budget.
+#: Each takes 0.4 to 2 s, so this is less than half of a read's default budget. With a
+#: saved list it is twice as many as were saved, if that is more: a new list would repeat
+#: those first, at about 0.35 s each.
 MAX_SINGLE_READS = 20
 
 #: How many times ``silence`` a dump may pause (14 s by default) while something missing is
@@ -113,8 +115,9 @@ async def read_device_db_streaming(
     * wait twice as long after each silence, until a new record arrives: a keypad that
       got many dump requests in a row only sent bare ACKs for a while;
     * give up once the device is quiet and ``budget`` seconds have passed without a new
-      record, or after ``limit`` seconds in all. A dump that is under way is not cut
-      short: a full list has 512 records, which take more than 8 minutes at ~1/sec;
+      record, or after ``limit`` seconds in all. The time in which a dump repeats known
+      records doesn't count. A dump that is under way is not cut short: a full list has
+      512 records, which take more than 8 minutes at ~1/sec;
     * stop as soon as the list is whole down to its **stop record** (high-water bit
       clear), so small devices finish in ~1s.
 
@@ -240,8 +243,11 @@ async def read_device_db_streaming(
         if parsed is None:
             return
         rec, is_last = parsed
+        now = time.monotonic()
+        if dumping and not quiet:
+            last_new += now - since  # the budget waits while the dump goes on
         quiet = False
-        since = time.monotonic()  # known records count too: the device is still sending
+        since = now  # known records count too: the device is still sending
         woke.set()
         if rec.offset not in asked_alone:
             dumping, position = True, rec.offset
@@ -254,14 +260,15 @@ async def read_device_db_streaming(
             if found[rec.offset] == rec:
                 saved.discard(rec.offset)
                 disputed.pop(rec.offset, None)
+                if outdated:  # it was in doubt until now
+                    last_new, wait = now, silence
             elif _checksum_ok(m):
                 drop_saved(rec.offset)
             else:  # a garbled one must not replace it
                 disputed[rec.offset] = rec
         if rec.offset not in found:
             found[rec.offset] = rec
-            last_new = time.monotonic()
-            wait = silence
+            last_new, wait = now, silence
             if not _checksum_ok(m):
                 unproven.add(rec.offset)
             logger.debug("ALDB {}: +record {:#06x} type={:02X} grp={} {} data={} "
@@ -292,7 +299,7 @@ async def read_device_db_streaming(
 
     async def ask_for_missing() -> None:
         """Until one doesn't come in time, or a dump that seemed to have ended goes on."""
-        for _ in range(MAX_SINGLE_READS):
+        for _ in range(max(MAX_SINGLE_READS, 2 * len(seed or {}))):
             gap = first_gap()
             if gap is None or nack or time.monotonic() >= started + limit:
                 break

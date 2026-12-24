@@ -330,3 +330,81 @@ async def test_single_records_are_asked_for_once_more_before_giving_up():
     dev = device(KEYPAD_LIST, record_delay=1 / 3, lost_in_dump={slot(282)})
     hub = Hub(dev, answers={slot(282): [None] * 3})
     assert await read(hub, **REAL) == (types(KEYPAD_LIST), True)
+
+
+# --- continuing a long list ----------------------------------------------
+# As it went on a real keypad: 224 of its 284 slots were saved. It answers a single read in
+# half a second, and its list breaks off before it gets to the missing records.
+
+SAVED = [KEYPAD_LIST[i] for i in (*range(214), *range(249, 258), 281)]
+
+
+class BreakingHub(Hub):
+    """Its first ``breaks`` lists lose slots 43 to 64 and end at 210. For 10 s after that
+    the hub is busy with another program, and single reads get no answer."""
+
+    def __init__(self, breaks=1, **kw):
+        super().__init__(device(KEYPAD_LIST, record_delay=0.35), **kw)
+        self.breaks, self.busy_until = breaks, 0
+
+    def _emit_aldb_record(self, dev, record):
+        if asyncio.current_task() is self._dumps.get(str(dev.address)):
+            return super()._emit_aldb_record(dev, record)
+        if time.monotonic() >= self.busy_until:  # a single read
+            asyncio.get_running_loop().call_later(0.5, super()._emit_aldb_record, dev, record)
+
+    async def _dump_slowly(self, dev, recs):
+        if self.dumps > self.breaks:
+            return await super()._dump_slowly(dev, recs)
+        self.busy_until = float("inf")
+        await super()._dump_slowly(dev, recs[:43] + recs[65:211])
+        self.busy_until = time.monotonic() + 18 + 10  # a pause, then the requests
+
+
+async def test_single_reads_go_on_as_long_as_they_are_answered():
+    hub = BreakingHub()
+    start = time.monotonic()
+    assert await read(hub, seed=SAVED, **REAL) == (types(KEYPAD_LIST), True)
+    assert hub.dumps == 0
+    assert time.monotonic() - start < 40
+
+
+@pytest.mark.parametrize("wrong", [[], [23]])  # a wrong saved link puts the others in doubt
+async def test_a_list_of_known_records_does_not_use_up_the_time(wrong):
+    """One single read gets no answer, so the list is requested. It takes longer than the
+    budget to repeat what is known, and then breaks off."""
+    hub = BreakingHub(answers={slot(234): [None] * 3})
+    saved = [rec(i, group=7) if i in wrong else r for i, r in enumerate(SAVED)]
+    db = {}
+    assert await read(hub, seed=saved, db=db, **REAL) == (types(KEYPAD_LIST), True)
+    assert db[23].group == 1
+
+
+async def test_links_in_doubt_that_are_confirmed_count_as_new():
+    """One was wrong, and the list ends after 10. The others are asked for one by one, which
+    takes longer than the budget. Before and after that, some requests get no answer."""
+    dev = device(KEYPAD_LIST, record_delay=0.35)
+    dev.dump_order = lambda: KEYPAD_LIST[:10]
+    hub = BreakingHub(breaks=0, answers={slot(214): [None] * 6})
+    hub.devices[str(KEYPAD)] = dev
+    saved = [rec(0, group=7), *KEYPAD_LIST[1:214]]
+    assert await read(hub, seed=saved, **REAL) == (types(KEYPAD_LIST), True)
+
+
+async def test_a_device_that_only_repeats_what_is_known_ends_the_read():
+    dev = device(KEYPAD_LIST, record_delay=0.35)
+    dev.dump_order = lambda: KEYPAD_LIST[:211]
+    hub = Hub(dev, single_reads=False)
+    start = time.monotonic()
+    got, complete = await read(hub, seed=SAVED, **REAL)
+    assert len(got) == 224 and not complete
+    assert time.monotonic() - start < 450  # not the limit of 600
+
+
+async def test_a_silent_device_ends_the_read_of_a_saved_list():
+    hub = Hub(device([rec(0)]), single_reads=False)
+    hub.devices[str(KEYPAD)].dump_order = lambda: []
+    start = time.monotonic()
+    got, complete = await read(hub, seed=SAVED, **REAL)
+    assert len(got) == 224 and not complete
+    assert time.monotonic() - start < 120

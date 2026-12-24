@@ -66,6 +66,9 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
   would come out as a complete list. The first and the last of them are therefore asked for
   again. Once a seeded link turns out to be wrong, none counts before the device sends it
   again. A single link changed in the middle is not noticed; the next full read shows it.
+- **A long seeded list is continued record by record**, for up to twice as many as it has.
+  A dump would repeat the seeded records first (0.35 s each, against about 0.5 s for a single
+  read), and a long one often breaks off before it gets to the missing ones.
 - Completion flag = **no gap from the top (`0x0FFF`) down to the first stop record**.
   A gap-free prefix without a stop can still be truncated, and a stop alone can sit
   below a gap. Slots below the first stop are not part of the list and are left out.
@@ -75,7 +78,8 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
 
 ### Budgets
 - `budget` (70s): give up once the device is quiet and this long has passed without a NEW
-  record. A dump that is under way is not cut short, so ~300 links (several minutes) are
+  record. The time in which a dump repeats known records doesn't count: on a list of 200
+  links that alone takes 70s. A dump that is under way is not cut short, so ~300 links (several minutes) are
   read to the end.
 - `limit` (600s) caps the whole read. A full list of 512 slots takes ~8.5 minutes at
   1 record/s.
