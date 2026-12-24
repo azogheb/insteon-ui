@@ -79,9 +79,13 @@ def _record_from(m: Msg, device: Device) -> tuple[LinkRecord, bool] | None:
 
 #: Missing records to ask for one at a time before requesting the whole list again.
 #: Each takes 0.4 to 2 s, so this is less than half of a read's default budget. With a
-#: saved list it is twice as many as were saved, if that is more: a new list would repeat
-#: those first, at about 0.35 s each.
+#: saved list it is twice as many as were saved, if that is more and they are fast enough
+#: (``LIST_PACE``): a new list would repeat those first.
 MAX_SINGLE_READS = 20
+
+#: Seconds per slot that single reads may take before the list is the better choice. A real
+#: keypad sends 0.35 s per record, but long lists tend to break off, so twice that.
+LIST_PACE = 0.7
 
 #: How many times ``silence`` a dump may pause (14 s by default) while something missing is
 #: still ahead of it. More than two polls that time out after 5 s.
@@ -154,6 +158,7 @@ async def read_device_db_streaming(
     dumping = False  # a requested dump may still be sending
     position = 0x1007  # the last slot it sent; above the top if it hasn't started
     asked_alone: set[int] = set()  # a record from these slots doesn't have to be the dump
+    alone, alone_time = 0, 0.0  # how many single reads so far, and the seconds they took
     started = last_new = since = time.monotonic()  # since: last record or request
     unreachable = 0  # hub 0x5C failure reports for our 0x2F request
     device.last_aldb_nack = None  # set below if the device refuses the request
@@ -282,7 +287,8 @@ async def read_device_db_streaming(
 
     async def read_slot(offset: int) -> LinkRecord | None:
         """Ask for one record. The listener stores it if the slot is still missing."""
-        nonlocal since
+        nonlocal since, alone, alone_time
+        begun = time.monotonic()
         asked_alone.add(offset)
         rec, was_dumping, before = None, dumping, disputed.get(offset)
         for _ in range(3):
@@ -291,17 +297,26 @@ async def read_device_db_streaming(
             since = time.monotonic()
             if rec is not None or dumping > was_dumping:
                 break
+        alone, alone_time = alone + 1, alone_time + since - begun
         if rec is not None and rec == before == disputed.get(offset):
             drop_saved(offset)  # the same again, so it isn't garbled
             found[offset] = rec
             unproven.add(offset)
         return rec
 
+    def too_slow() -> bool:
+        """Would the slots still missing take longer one by one than the list?"""
+        slots = range(min(found), 0x1000, 8)
+        left = sum(missing(o) for o in slots)
+        return alone_time * (1 + left / alone) > LIST_PACE * len(slots)
+
     async def ask_for_missing() -> None:
         """Until one doesn't come in time, or a dump that seemed to have ended goes on."""
-        for _ in range(max(MAX_SINGLE_READS, 2 * len(seed or {}))):
+        for n in range(max(MAX_SINGLE_READS, 2 * len(seed or {}))):
             gap = first_gap()
             if gap is None or nack or time.monotonic() >= started + limit:
+                break
+            if n >= MAX_SINGLE_READS and too_slow():
                 break
             if await read_slot(gap) is None or dumping:
                 break

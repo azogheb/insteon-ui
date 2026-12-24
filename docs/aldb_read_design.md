@@ -66,7 +66,8 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
   would come out as a complete list. The first and the last of them are therefore asked for
   again. Once a seeded link turns out to be wrong, none counts before the device sends it
   again. A single link changed in the middle is not noticed; the next full read shows it.
-- **A long seeded list is continued record by record**, for up to twice as many as it has.
+- **A long seeded list is continued record by record**, for up to twice as many as it has,
+  while that is quick enough to be done within 0.7 s per slot of the list (`LIST_PACE`).
   A dump would repeat the seeded records first (0.35 s each, against about 0.5 s for a single
   read), and a long one often breaks off before it gets to the missing ones.
 - Completion flag = **no gap from the top (`0x0FFF`) down to the first stop record**.

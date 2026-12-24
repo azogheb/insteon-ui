@@ -343,15 +343,16 @@ class BreakingHub(Hub):
     """Its first ``breaks`` lists lose slots 43 to 64 and end at 210. For 10 s after that
     the hub is busy with another program, and single reads get no answer."""
 
-    def __init__(self, breaks=1, **kw):
-        super().__init__(device(KEYPAD_LIST, record_delay=0.35), **kw)
-        self.breaks, self.busy_until = breaks, 0
+    def __init__(self, breaks=1, records=KEYPAD_LIST, answers_after=0.5, **kw):
+        super().__init__(device(records, record_delay=0.35), **kw)
+        self.breaks, self.busy_until, self.answers_after = breaks, 0, answers_after
 
     def _emit_aldb_record(self, dev, record):
         if asyncio.current_task() is self._dumps.get(str(dev.address)):
             return super()._emit_aldb_record(dev, record)
         if time.monotonic() >= self.busy_until:  # a single read
-            asyncio.get_running_loop().call_later(0.5, super()._emit_aldb_record, dev, record)
+            asyncio.get_running_loop().call_later(
+                self.answers_after, super()._emit_aldb_record, dev, record)
 
     async def _dump_slowly(self, dev, recs):
         if self.dumps > self.breaks:
@@ -367,6 +368,18 @@ async def test_single_reads_go_on_as_long_as_they_are_answered():
     assert await read(hub, seed=SAVED, **REAL) == (types(KEYPAD_LIST), True)
     assert hub.dumps == 0
     assert time.monotonic() - start < 40
+
+
+async def test_the_list_is_requested_if_single_reads_are_slow():
+    """The first saved link is wrong, so all 452 have to be asked for again. At almost 2 s
+    each that would take longer than the limit; the list takes 3 minutes."""
+    records = whole_list(512)
+    hub = BreakingHub(breaks=0, records=records, answers_after=1.95)
+    start = time.monotonic()
+    assert await read(hub, seed=[rec(0, group=7), *records[1:452]], **REAL) == (
+        types(records), True)
+    assert hub.dumps == 1
+    assert time.monotonic() - start < 400
 
 
 @pytest.mark.parametrize("wrong", [[], [23]])  # a wrong saved link puts the others in doubt
