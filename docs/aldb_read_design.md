@@ -44,6 +44,13 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
   known, comes for `silence` seconds, ask for the missing records one at a time, from the
   highest gap down. If one doesn't come, or more than 20 are missing, **re-kick** the dump.
   A read that starts from a `seed` asks for missing records before the first dump too.
+- **A running dump is left alone.** While something missing is still ahead of it, it may
+  pause for 14 s (4 x `silence`) before anything is sent. A new request starts it over from
+  the top, and every send makes the 2014 hub restart its buffer. If its records come in
+  again while single ones are asked for, it isn't requested again either.
+- **A failed poll is not silence.** A 2245 with a second client lets a poll time out every
+  10 to 60 s, for 5 s. Only the time up to `IOStream.silent_until` counts, which is the last
+  poll that found nothing. If no poll succeeds for `budget` seconds, the read ends.
 - The wait doubles after each silence, until a new record arrives. Many dump requests in a
   row made a real keypad send nothing but bare ACKs for a while.
 - Early-exit the instant the stop record arrives → small devices finish in ~1s

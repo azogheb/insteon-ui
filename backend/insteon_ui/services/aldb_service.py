@@ -9,6 +9,7 @@ ACK waiting and retries.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable
 
@@ -91,6 +92,10 @@ def _first_gap(records: dict[int, LinkRecord]) -> int | None:
 #: Each takes 1-2 s, so this is less than half of a read's default budget.
 MAX_SINGLE_READS = 20
 
+#: How many times ``silence`` a dump may pause (14 s by default) while something missing is
+#: still ahead of it. More than two polls that time out after 5 s.
+DUMP_PAUSE = 4
+
 
 async def read_device_db_streaming(
     conn: HubConnection, device: Device, *, budget: float = 70.0,
@@ -111,6 +116,11 @@ async def read_device_db_streaming(
       one at a time (a long dump tends to lose records in the same places again), and
       if that isn't enough **re-kick** the dump. A read with a ``seed`` starts with
       the missing records too;
+    * leave a dump alone for ``DUMP_PAUSE`` times as long if something missing is still
+      ahead of it. A new request starts it over from the top, which costs minutes on a
+      long list, and every send makes the hub drop what it has buffered;
+    * don't take a hub that can't be polled for a silent device: only time up to
+      ``IOStream.silent_until`` counts;
     * wait twice as long after each silence, until a new record arrives: a keypad that
       got many dump requests in a row only sent bare ACKs for a while;
     * give up once the device is quiet and ``budget`` seconds have passed without a new
@@ -140,7 +150,10 @@ async def read_device_db_streaming(
     nack: dict[str, int] = {}
     asked: int | None = None  # the stop record's slot, once asked for again
     confirmed: int | None = None  # the same, once the device has sent it again
-    started = last_new = time.monotonic()
+    dumping = False  # a requested dump may still be sending
+    position = 0x1007  # the last slot it sent; above the top if it hasn't started
+    asked_alone: set[int] = set()  # a record from these slots doesn't have to be the dump
+    started = last_new = since = time.monotonic()  # since: last record or request
     unreachable = 0  # hub 0x5C failure reports for our 0x2F request
     device.last_aldb_nack = None  # set below if the device refuses the request
     device.last_aldb_unreachable = False
@@ -153,8 +166,28 @@ async def read_device_db_streaming(
             return False
         return stop() == confirmed or stop() == asked == min(found)
 
+    def something_ahead() -> bool:
+        """Will the dump, if it goes on, get to a slot that is still missing?"""
+        if all(r.is_high_water() for r in found.values()):
+            return True  # the end mark at least
+        return any(o not in found for o in range(stop(), position, 8))
+
+    def patience() -> float:
+        """How long the device may be silent from ``since`` on."""
+        normal = min(wait, max(silence, last_new + budget - since))
+        # With nothing found yet there is nothing to lose: the request often gets lost.
+        if found and dumping and something_ahead():
+            return max(normal, DUMP_PAUSE * silence)
+        return normal
+
+    async def request_dump() -> None:
+        nonlocal dumping, position, since
+        dumping, position = True, 0x1007
+        await conn.send(device.aldb_query_msg())
+        since = time.monotonic()
+
     def listener(m: Msg) -> None:
-        nonlocal unreachable, last_new, quiet, wait
+        nonlocal unreachable, last_new, quiet, wait, dumping, position, since
         # i2CS devices NAK the 0x2F request outright when the requester isn't
         # linked (cmd2=0xFF) — retrying is pointless, so abort with the reason.
         if (m.get_command_number() == 0x50 and m.is_nack_of_direct()
@@ -177,7 +210,10 @@ async def read_device_db_streaming(
             return
         rec, is_last = parsed
         quiet = False
-        woke.set()  # known records count too: the device is still sending
+        since = time.monotonic()  # known records count too: the device is still sending
+        woke.set()
+        if rec.offset not in asked_alone:
+            dumping, position = True, rec.offset
         if device.sends_checksum:
             for offset in unproven:
                 del found[offset]
@@ -203,15 +239,24 @@ async def read_device_db_streaming(
 
     async def read_slot(offset: int) -> LinkRecord | None:
         """Ask for one record. The listener stores it if the slot is still missing."""
-        return await read_one_record(conn, device, offset, retries=3,
-                                     timeout=min(silence, 2.0))
+        nonlocal since
+        asked_alone.add(offset)
+        rec, was_dumping = None, dumping
+        for _ in range(3):
+            rec = await read_one_record(conn, device, offset, retries=1,
+                                        timeout=min(silence, 2.0))
+            since = time.monotonic()
+            if rec is not None or dumping > was_dumping:
+                break
+        return rec
 
     async def ask_for_missing() -> None:
+        """Until one doesn't come in time, or a dump that seemed to have ended goes on."""
         for _ in range(MAX_SINGLE_READS):
             gap = _first_gap(found)
             if gap is None or nack or time.monotonic() >= started + limit:
                 break
-            if await read_slot(gap) is None:
+            if await read_slot(gap) is None or dumping:
                 break
 
     async def ask_for_stop() -> None:
@@ -234,33 +279,39 @@ async def read_device_db_streaming(
         if _first_gap(found) is not None and not nack:
             logger.debug("ALDB {}: sending bulk dump request (budget={}s)",
                          device.address, budget)
-            await conn.send(device.aldb_query_msg())
+            await request_dump()
         while not complete() and not nack and (now := time.monotonic()) < started + limit:
             if unreachable >= 3 and not found:
                 break  # hub gave up 3x, nothing received — device is dead/absent
             if _first_gap(found) is None and stop() not in (asked, confirmed):
                 await ask_for_stop()
                 continue
-            woke.clear()
-            try:
-                # wake early on any record; time out -> device went silent
-                await asyncio.wait_for(woke.wait(), timeout=min(
-                    wait, max(silence, last_new + budget - now), started + limit - now))
-            except TimeoutError:
-                quiet = True
-                if complete() or time.monotonic() >= last_new + budget:
-                    break
-                if not unreachable:  # else the requests don't even get there
-                    wait *= 2
-                if _first_gap(found) is None:
-                    asked = None  # records below an unconfirmed stop: ask again
+            silent_until, until = conn.stream.silent_until, since + patience()
+            if silent_until < until:
+                if now >= max(silent_until, since) + budget:
+                    break  # the hub itself doesn't answer
+                woke.clear()  # wake early on any record
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(woke.wait(), timeout=min(
+                        max(until - now, silence / 10), started + limit - now))
+                continue
+            quiet, dumping = True, False
+            if complete():
+                break
+            if not unreachable:  # else the requests don't even get there
+                wait *= 2
+            if _first_gap(found) is not None and found:
+                await ask_for_missing()
+                if dumping or _first_gap(found) is None:
                     continue
-                if found:
-                    await ask_for_missing()
-                if _first_gap(found) is not None and not nack:
-                    logger.debug("ALDB {}: silent, re-kicking dump ({} records so far)",
-                                 device.address, len(found))
-                    await conn.send(device.aldb_query_msg())  # re-kick dropped dump
+            if time.monotonic() >= last_new + budget:
+                break
+            if _first_gap(found) is None:
+                asked = None  # records below an unconfirmed stop: ask again
+            elif not nack:
+                logger.debug("ALDB {}: silent, re-kicking dump ({} records so far)",
+                             device.address, len(found))
+                await request_dump()
     finally:
         conn.remove_listener(listener)
 

@@ -1,5 +1,8 @@
 """Reading a device's whole link list: where it ends, lost records and long lists."""
 
+import asyncio
+import time
+
 import pytest
 
 from insteon_ui.devices.base import Device
@@ -35,10 +38,12 @@ class Hub(SimulatedHub):
         self.add_device(device)
         self.single_reads, self.answers = single_reads, answers or {}
         self.dumps = self.singles = 0
+        self.dumped_at = []
 
     def _device_ext(self, dev, msg, c1):
         if msg.get_byte("userData5") != 1:
             self.dumps += 1
+            self.dumped_at.append(time.monotonic())
             return super()._device_ext(dev, msg, c1)
         self.singles += 1
         planned = self.answers.get(msg.get_byte("userData3") << 8 | msg.get_byte("userData4"))
@@ -160,7 +165,7 @@ async def test_a_dump_of_known_records_is_not_cut_short():
     dumps = iter([[r for r in whole_list(30) if r[0] != slot(25)]])
     dev.dump_order = lambda: next(dumps, whole_list(30))
     hub = Hub(dev, single_reads=False)
-    assert await read(hub, budget=0.3, silence=0.1) == (types(whole_list(30)), True)
+    assert await read(hub, budget=0.4) == (types(whole_list(30)), True)
     assert hub.dumps == 2
 
 
@@ -177,3 +182,88 @@ async def test_a_silent_device_is_asked_less_and_less_often():
     hub = Hub(dev)
     assert await read(hub, budget=0.6, silence=0.02) == ({}, False)
     assert 3 <= hub.dumps <= 6  # every 0.02 s would be 30
+
+
+# --- pauses in a running list --------------------------------------------
+# A 2245 whose polls time out every 10 to 60 s, 50 times as fast: silence 3.5 s, budget
+# 70 s, three records a second. The last two slots are missing.
+
+FAST = {"silence": 0.07, "budget": 1.4, "limit": 12}
+
+
+class PausingHub(Hub):
+    """Its list pauses after ``pause_after`` records. The first ``losses`` lists lose the
+    last two slots. A single read of those is never answered."""
+
+    def __init__(self, pause_after, pause, losses=1, hanging_poll=False, slots=30):
+        super().__init__(device(whole_list(slots), record_delay=0.0067), single_reads=False)
+        self.pause_after, self.pause, self.losses = pause_after, pause, losses
+        self.hanging_poll = hanging_poll
+        self.hangs_since = None
+
+    @property
+    def silent_until(self):
+        return self.hangs_since or time.monotonic()
+
+    async def _dump_slowly(self, dev, recs):
+        if self.dumps <= self.losses:
+            return await super()._dump_slowly(dev, recs[:-2])
+        await super()._dump_slowly(dev, recs[:self.pause_after])
+        if self.hanging_poll:
+            self.hangs_since = time.monotonic()
+        await asyncio.sleep(self.pause)
+        self.hangs_since = None
+        await super()._dump_slowly(dev, recs[self.pause_after:])
+
+
+async def test_a_pause_does_not_end_a_running_list():
+    """6.5 s without a record, when there was no new one for longer than the budget."""
+    hub = PausingHub(65, 0.13, slots=80)
+    assert await read(hub, **{**FAST, "budget": 0.7}) == (types(whole_list(80)), True)
+    assert hub.dumps == 2
+
+
+async def test_a_hanging_poll_is_not_silence():
+    """However long it takes: here 20 s."""
+    hub = PausingHub(20, 0.4, hanging_poll=True)
+    assert await read(hub, **{**FAST, "budget": 0.7}) == (types(whole_list(30)), True)
+    assert hub.dumps == 2
+
+
+async def test_a_list_is_not_requested_again_while_it_may_still_start():
+    """It would start over from the top. Here it takes 9 s to start."""
+    hub = PausingHub(0, 0.18)
+    assert await read(hub, **FAST) == (types(whole_list(30)), True)
+    assert hub.dumps == 2
+
+
+async def test_a_list_that_resumes_while_single_records_are_asked_for_goes_on():
+    """17 s: taken for dead, but its records come in during the next requests."""
+    hub = PausingHub(20, 0.34)
+    assert await read(hub, **FAST) == (types(whole_list(30)), True)
+    assert hub.dumps == 2
+
+
+async def test_requests_for_the_list_are_far_apart():
+    hub = PausingHub(0, 5, losses=0)
+    got, complete = await read(hub, seed=whole_list(30)[:28], **FAST)
+    assert not complete and len(got) == 28
+    assert 2 <= hub.dumps <= 4
+    gaps = [b - a for a, b in zip(hub.dumped_at, hub.dumped_at[1:], strict=False)]
+    assert min(gaps) > 0.28  # 14 s
+
+
+async def test_a_hub_that_stops_answering_ends_the_read():
+    hub = PausingHub(10, 60, losses=0, hanging_poll=True)
+    start = time.monotonic()
+    got, complete = await read(hub, **{**FAST, "budget": 0.3})
+    assert len(got) == 10 and not complete
+    assert time.monotonic() - start < 1  # not the limit
+
+
+async def test_single_records_are_asked_for_once_more_before_giving_up():
+    """The second list takes longer than the budget and loses the same record again. While
+    it was running, the device didn't answer a single read; now it does."""
+    dev = device(whole_list(40), record_delay=0.01, lost_in_dump={slot(38)})
+    hub = Hub(dev, answers={slot(38): [None] * 3})
+    assert await read(hub, silence=0.05, budget=0.3) == (types(whole_list(40)), True)
