@@ -61,6 +61,10 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
 - A record that the device sends now replaces the seeded one in the same slot, if its
   checksum is right. A garbled one must not replace a link. Without a checksum, the device
   has to send the same twice, the second time when asked for that slot.
+- **Bits 3 and 4 of a record's flags don't count in that comparison.** They are a "smart hop
+  count" (SmartLabs' I2CS developer note, 2012), which a device changes by itself in
+  controller records: `0xE2`, `0xEA`, `0xF2` and `0xFA` are the same link. The record that the
+  device sent is kept.
 - **A seeded list can be from before the device was linked anew.** A real keypad answers
   single reads below its end mark with zeros, which read as an end mark, so the old links
   would come out as a complete list. The first and the last of them are therefore asked for

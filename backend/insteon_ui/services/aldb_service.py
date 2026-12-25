@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from loguru import logger
 
@@ -90,6 +91,14 @@ LIST_PACE = 0.7
 #: How many times ``silence`` a dump may pause (14 s by default) while something missing is
 #: still ahead of it. More than two polls that time out after 5 s.
 DUMP_PAUSE = 4
+
+#: Bits 3 and 4 of a record's flags, the "smart hop count". A device changes it by itself in
+#: controller records, so 0xE2, 0xEA, 0xF2 and 0xFA are the same link.
+HOP_COUNT = 0x18
+
+
+def _same_link(a: LinkRecord, b: LinkRecord) -> bool:
+    return replace(a, type=a.type & ~HOP_COUNT) == replace(b, type=b.type & ~HOP_COUNT)
 
 
 async def read_device_db_streaming(
@@ -262,7 +271,8 @@ async def read_device_db_streaming(
             unproven.clear()
             disputed.clear()
         if rec.offset in saved:
-            if found[rec.offset] == rec:
+            if _same_link(found[rec.offset], rec):
+                found[rec.offset] = rec
                 saved.discard(rec.offset)
                 disputed.pop(rec.offset, None)
                 if outdated:  # it was in doubt until now

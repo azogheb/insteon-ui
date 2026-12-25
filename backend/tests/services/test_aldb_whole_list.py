@@ -197,6 +197,26 @@ async def test_old_links_are_not_kept_in_a_new_list(saved, single_reads, sends_c
     assert [db[i].group for i in range(3)] == [5, 6, 7]
 
 
+@pytest.mark.parametrize("sends_checksum", [True, False])
+async def test_a_changed_hop_count_is_not_another_link(sends_checksum):
+    """A device changes bits 3 and 4 of a controller record by itself. The other saved links
+    are not in doubt then, and what the device sent is kept."""
+    now = [rec(0, 0xEA), *whole_list(50)[1:39], rec(39, 0xF2), *whole_list(50)[40:]]
+    hub = Hub(device(now, sends_checksum=sends_checksum))
+    saved = [rec(0, 0xE2), *whole_list(50)[1:39], rec(39, 0xFA)]
+    assert await read(hub, seed=saved) == (types(now), True)
+    # the 10 missing, the end mark once more, the first and the last saved link
+    assert hub.dumps == 0 and hub.singles == 13
+
+
+async def test_a_link_with_another_role_puts_the_others_in_doubt():
+    """The first one was a controller, and the second is out of date too."""
+    hub, db = Hub(device(whole_list(5))), {}
+    saved = [rec(0, 0xE2), rec(1, group=7), rec(2)]
+    assert await read(hub, seed=saved, db=db) == (types(whole_list(5)), True)
+    assert db[1].group == 1
+
+
 async def test_a_saved_end_mark_does_not_end_a_list_that_is_still_running():
     """The list has grown, and the device answers no single reads. Its list fills the gap at
     the top first; the link that replaced the end mark comes later."""
