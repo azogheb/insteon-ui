@@ -1392,8 +1392,12 @@ class InsteonManager:
         # Baseline = the device's real state now (last read + successfully-written
         # records). Anything that failed still differs from working and stays pending.
         self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db) + missed)
+        kept = self.raw_dbs[name]
+        end = kept.find_stop_record_addresses()[1]
         for rec in dev.db.get_records_as_array():
-            if rec != before.get(rec.offset):  # written: also in a saved list that we kept
-                self.raw_dbs[name].put_record(rec)
+            # written: also in a saved list that we kept, but behind its end mark it would
+            # make the next read go on from that outdated list
+            if rec != before.get(rec.offset) and rec.offset > end:
+                kept.put_record(rec)
         self._save_raw_dbs()
         return written

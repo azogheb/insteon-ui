@@ -98,6 +98,21 @@ async def test_a_new_link_stays_pending_if_the_saved_list_may_be_outdated(manage
     assert outdated.records == before and mgr.device_pending("lamp") == 1
 
 
+async def test_a_write_behind_the_saved_list_does_not_spoil_it(manager, outdated):
+    """The read before the write only gets link 3, behind the end mark of the saved list."""
+    mgr, sim = manager
+    outdated.dump_order = lambda: outdated.records[2:3]
+    mgr.edit_link("lamp", "fan", 9)
+    await mgr.write_device("lamp")
+    mgr.edit_remove_record("lamp", str(HUB), 3, True)
+    assert (await mgr.write_device("lamp"))["writes"] == 1
+
+    del outdated.dump_order  # now the whole list arrives
+    sim.deaf = False
+    assert (await mgr.read_device("lamp"))["sane"]
+    assert [r["group"] for r in mgr.working_records("lamp")["records"]] == [1, 2]
+
+
 async def test_the_slot_editor_refuses_a_list_that_may_be_outdated(manager, outdated):
     mgr, _ = manager
     before = list(outdated.records)
