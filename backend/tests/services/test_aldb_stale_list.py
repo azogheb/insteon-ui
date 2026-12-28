@@ -204,7 +204,7 @@ async def test_the_last_link_of_an_incomplete_read_is_checked(manager, lamp, mon
     if now == 2:
         assert await change(mgr) == 1
         return
-    with pytest.raises(ValueError, match="read"):
+    with pytest.raises(ValueError, match="make the change again"):
         await change(mgr)
     assert links(lamp) == [1, 7, 3]
 
@@ -249,7 +249,7 @@ async def test_a_link_the_app_has_not_read_is_not_overwritten(manager, lamp, now
     mgr.edit_remove_record("lamp", HUB, 1, True)
     for _ in range(2):  # trying again doesn't help, reading the device does
         result = await mgr.write_device("lamp")
-        assert result["writes"] == 0 and "read" in result["error"]
+        assert result["writes"] == 0 and "make the change again" in result["error"]
         assert lamp.records == before
         assert mgr.device_pending("lamp") == 2
 
@@ -275,7 +275,7 @@ async def test_a_link_that_took_the_slot_of_a_known_one_is_kept(manager, lamp, c
     change(mgr)
     result = await mgr.write_device("lamp")
     assert lamp.records == before
-    assert result["writes"] == 0 and "read" in result["error"]
+    assert result["writes"] == 0 and "make the change again" in result["error"]
 
 
 async def fails(conn, device, **kw):
@@ -304,7 +304,7 @@ async def test_a_failed_read_keeps_an_outdated_list_and_the_changes(manager, lam
         assert saved.device_pending("lamp") == 1
 
     result = await mgr.write_device("lamp")  # still outdated
-    assert result["writes"] == 0 and "read" in result["error"]
+    assert result["writes"] == 0 and "make the change again" in result["error"]
     assert lamp.records == before
 
     assert (await mgr.read_device("lamp"))["sane"]
@@ -405,7 +405,7 @@ async def test_slot_editor_stops_if_the_list_got_longer(manager, lamp, slots):
     before = list(lamp.records)
     # once it is known to be outdated, changing a slot in use is refused too
     for change in (slots, [slot(SLOTS[0], 2)]):
-        with pytest.raises(ValueError, match="read"):
+        with pytest.raises(ValueError, match="make the change again"):
             await mgr.write_aldb_slots("lamp", change)
         assert lamp.records == before
 

@@ -72,6 +72,7 @@ def test_writing_with_an_outdated_list_is_a_conflict(client):
     for message in ("nothing written to lamp", "outdated"):  # the second time it is known
         r = client.post("/api/devices/lamp/aldb/slots", json={"slots": [slot]})
         assert r.status_code == 409 and message in r.json()["detail"]
+        assert "make the change again" in r.json()["detail"]
 
 
 def test_safe_mode_blocks_link(client):

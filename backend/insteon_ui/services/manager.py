@@ -1304,7 +1304,8 @@ class InsteonManager:
 
     @staticmethod
     def _stale_message(name: str) -> str:
-        return f"the saved links of {name} are outdated or incomplete, read the device again"
+        return (f"the saved links of {name} are outdated or incomplete, read the device again, "
+                "then make the change again")
 
     async def _check_saved_list(self, dev: Device, ops: list[LinkRecord]) -> bool:
         """``check_slots`` for a saved list. An outdated one isn't used again."""
