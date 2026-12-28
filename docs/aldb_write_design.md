@@ -53,10 +53,10 @@ the Set button or by another program. What the app has as the end mark can be a 
 - **Look before overwriting** (`check_slots`): the slot is read first, whether the app has it as
   free, as the end mark or as the link to change or remove. If it holds something else, nothing is
   written there and the device must be read again. Until then the app writes nothing more with that
-  list, and the next Read starts from scratch. If that read fails, the list and the unwritten
-  changes are kept, and the list still counts as outdated. No answer writes nothing either, but can
-  simply be tried again. A slot that already holds the very link to be written is fine: its ACK got
-  lost the last time.
+  list, and the next Read starts from scratch. If that read fails, the list and the unwritten changes are
+  kept, and the list still counts as outdated. No answer writes nothing either, but can simply be
+  tried again. A slot that already holds the very link to be written is fine: its ACK got lost the
+  last time. After a read that broke off, the last link it got is checked like any other.
 - New links are written before changes and removals, so an outdated list is noticed early. The slot
   editor checks all its slots before the first write.
 - **Direct writes update the saved list**: link, unlink, remove, set level and applying a scene

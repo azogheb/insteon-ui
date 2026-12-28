@@ -169,6 +169,34 @@ async def test_an_incomplete_read_does_not_replace_the_saved_list(manager, lamp,
     assert [row["in_use"] for row in mgr.aldb_rows("lamp")["rows"]] == [False, True, False]
 
 
+@pytest.mark.parametrize("change", [
+    lambda mgr: mgr.remove_link_record("lamp", HUB, 2, False),
+    lambda mgr: mgr.set_link_level("lamp", HUB, 2, 128),
+], ids=["remove", "level"])
+@pytest.mark.parametrize("now", [2, 7])
+async def test_the_last_link_of_an_incomplete_read_is_checked(manager, lamp, monkeypatch,
+                                                              change, now):
+    """The read breaks off after link 2, and another program can use its slot right then."""
+    mgr, _ = manager
+    fill(lamp, 1, 2, 3)
+    lamp.set_record(SLOTS[1], 0xA2, 2, HUB, [255, 28, 1])
+    cut_reads(monkeypatch, *SLOTS[2:])
+    read = aldb_service.read_device_db_streaming
+
+    async def read_then_change(*args, **kw):
+        result = await read(*args, **kw)
+        lamp.set_record(SLOTS[1], 0xA2, now, HUB, [255, 28, 1])
+        return result
+
+    monkeypatch.setattr(aldb_service, "read_device_db_streaming", read_then_change)
+    if now == 2:
+        assert await change(mgr) == 1
+        return
+    with pytest.raises(ValueError, match="read"):
+        await change(mgr)
+    assert links(lamp) == [1, 7, 3]
+
+
 async def test_a_write_behind_the_saved_list_makes_it_outdated(manager, lamp, monkeypatch):
     """The app only knows link 1, and the incomplete read finds link 3 behind its end mark."""
     mgr, _ = manager

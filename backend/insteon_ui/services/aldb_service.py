@@ -473,19 +473,20 @@ async def check_slots(conn: HubConnection, device: Device, ops: list[LinkRecord]
     db = device.db
     end = db.find_stop_record_addresses()[1]
     plan = {rec.offset: rec for rec in ops}
-    # A link at the very end means an incomplete list, read just now: it isn't free, but known.
-    slots = [offset for offset in plan if (known := db.record_at(offset)) is not None
-             and (offset > end or (offset == end and not known.is_valid()))]
-    if any(not rec.is_high_water() for rec in ops) and end not in slots:  # a new end mark
+    slots = [offset for offset in plan if offset >= end and db.record_at(offset) is not None]
+    moves_end = any(not rec.is_high_water() for rec in ops)
+    if moves_end and end not in slots:
         slots.append(end)
 
     def unchanged(got: LinkRecord) -> bool:
         if got.offset in plan and _holds(got, plan[got.offset]):
             return True  # written before, but not confirmed
         known = db.record_at(got.offset)
-        if got.offset > end and known.is_valid():
+        if known is None or (moves_end and got.offset == end):
+            return got.type & 0x82 == 0x00  # the list has to end here
+        if known.is_valid():
             return _holds(got, known)
-        return got.type & 0x82 == (0x02 if got.offset > end else 0x00)
+        return got.type & 0x82 == known.type & 0x82
 
     for offset in slots:
         got = await _read_slot(conn, device, offset, unchanged)
@@ -496,7 +497,7 @@ async def check_slots(conn: HubConnection, device: Device, ops: list[LinkRecord]
         if not unchanged(got):
             raise StaleList(f"nothing written to {device.name}: its links aren't the ones "
                             "last read, read the device again")
-        if offset == end and got.is_high_water():
+        if moves_end and offset == end and got.is_high_water():
             slots.append(end - 8)  # the link is there already, so the end mark is below it
     return True
 
