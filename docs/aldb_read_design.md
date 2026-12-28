@@ -78,6 +78,8 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
   new links below it.
 - **A single link changed in the middle is not noticed** while a list is continued from a seed.
   Only a read without one, or one that finds another seeded link wrong, shows it.
+- **A device that sends nothing at all is unreachable**, and its seed is not a complete list.
+  The records are kept.
 - **A long seeded list is continued record by record**, for up to twice as many as it has,
   while that is quick enough to be done within 0.7 s per slot of the list (`LIST_PACE`).
   A dump would repeat the seeded records first (0.35 s each, against about 0.5 s for a single

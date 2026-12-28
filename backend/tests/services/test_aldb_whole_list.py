@@ -77,7 +77,7 @@ class Hub(SimulatedHub):
             super()._device_ext(dev, msg, c1)
 
 
-async def read(hub, seed=(), budget=0.4, silence=0.05, db=None, **kw):
+async def read(hub, seed=(), budget=0.4, silence=0.05, db=None, keypad=None, **kw):
     """The slots read, as {number: type}, and whether that is the whole list. ``db`` gets
     the records."""
     records = {} if db is None else db
@@ -85,7 +85,7 @@ async def read(hub, seed=(), budget=0.4, silence=0.05, db=None, **kw):
     await conn.start()
     try:
         db, complete = await aldb_service.read_device_db_streaming(
-            conn, Device("keypad", KEYPAD), budget=budget, silence=silence,
+            conn, keypad or Device("keypad", KEYPAD), budget=budget, silence=silence,
             seed={r[0]: LinkRecord(r[0], r[3], *r[1:3], r[4]) for r in seed}, **kw)
     finally:
         await conn.stop()
@@ -520,3 +520,14 @@ async def test_a_silent_device_ends_the_read_of_a_saved_list():
     got, complete = await read(hub, seed=SAVED, **REAL)
     assert len(got) == 224 and not complete
     assert time.monotonic() - start < 120
+
+
+@pytest.mark.parametrize("saved", [whole_list(3), whole_list(3)[:2]])
+async def test_a_silent_device_is_unreachable_and_keeps_its_saved_list(saved):
+    dev, keypad = device(whole_list(3)), Device("keypad", KEYPAD)
+    dev.dump_order = lambda: []
+    got = await read(Hub(dev, single_reads=False), seed=saved, keypad=keypad)
+    assert got == (types(saved), False) and keypad.last_aldb_unreachable
+
+    got = await read(Hub(device(whole_list(3))), seed=saved, keypad=keypad)
+    assert got == (types(whole_list(3)), True) and not keypad.last_aldb_unreachable

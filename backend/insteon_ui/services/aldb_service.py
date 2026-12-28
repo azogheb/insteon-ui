@@ -169,6 +169,7 @@ async def read_device_db_streaming(
     alone, alone_time = 0, 0.0  # how many single reads so far, and the seconds they took
     started = last_new = since = time.monotonic()  # since: last record or request
     unreachable = 0  # hub 0x5C failure reports for our 0x2F request
+    heard = False  # anything from the device, in this read
     device.last_aldb_nack = None  # set below if the device refuses the request
     device.last_aldb_unreachable = False
 
@@ -239,7 +240,9 @@ async def read_device_db_streaming(
         saved.difference_update(wrong)
 
     def listener(m: Msg) -> None:
-        nonlocal unreachable, last_new, quiet, wait, dumping, position, since
+        nonlocal unreachable, heard, last_new, quiet, wait, dumping, position, since
+        heard = heard or (m.get_command_number() in (0x50, 0x51)
+                          and m.get_addr("fromAddress") == device.address)
         # i2CS devices NAK the 0x2F request outright when the requester isn't
         # linked (cmd2=0xFF) — retrying is pointless, so abort with the reason.
         if (m.get_command_number() == 0x50 and m.is_nack_of_direct()
@@ -250,7 +253,7 @@ async def read_device_db_streaming(
             return
         # hub 0x5C: its retry engine gave up on our request — device unreachable.
         # Late replies can still arrive (RF is slow), so only count it here; the
-        # main loop aborts after several reports with zero records.
+        # main loop aborts after several reports with nothing from the device.
         if (m.get_command_number() == FAILURE_REPORT_CMD
                 and m.get_addr("fromAddress") == device.address
                 and m.get_byte("command1") == 0x2F):
@@ -365,7 +368,7 @@ async def read_device_db_streaming(
                          device.address, budget)
             await request_dump()
         while not complete() and not nack and (now := time.monotonic()) < started + limit:
-            if unreachable >= 3 and not found:
+            if unreachable >= 3 and not heard:
                 break  # hub gave up 3x, nothing received — device is dead/absent
             if first_gap() is None and stop() != asked:
                 await ask_again()
@@ -405,10 +408,10 @@ async def read_device_db_streaming(
         logger.warning("ALDB {}: device NAKed the request (cmd2={:#04x}: {})",
                        device.address, code,
                        NACK_REASONS.get(code, "unknown NAK code"))
-    elif unreachable and not found:
+    elif not heard and (unreachable or (quiet and alone)):
         device.last_aldb_unreachable = True
-        logger.warning("ALDB {}: hub reports device unreachable ({}x 0x5C failure "
-                       "reports, no records) — unplugged, failed, or a stale entry",
+        logger.warning("ALDB {}: device unreachable (nothing received, {}x 0x5C failure "
+                       "reports) — unplugged, failed, or a stale entry",
                        device.address, unreachable)
 
     sane = complete()
