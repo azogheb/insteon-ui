@@ -511,8 +511,13 @@ class InsteonManager:
             self.stale_lists.discard(dev.name)
         db = self.raw_dbs.get(dev.name)  # after an incomplete read: still the older one
         if db is not None:
+            end = db.find_stop_record_addresses()[1]
+            older = db is not dev.db and db.is_sane()
             for rec in ops[:n]:
-                db.put_record(rec)
+                if older and rec.offset <= end:  # the device's list is longer by now
+                    self.stale_lists.add(dev.name)
+                else:
+                    db.put_record(rec)
             self._rebase(dev.name, worktree.links_from_db(db))
             self._save_raw_dbs()
             self._save_worktree()

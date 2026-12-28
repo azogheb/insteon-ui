@@ -169,6 +169,17 @@ async def test_an_incomplete_read_does_not_replace_the_saved_list(manager, lamp,
     assert [row["in_use"] for row in mgr.aldb_rows("lamp")["rows"]] == [False, True, False]
 
 
+async def test_a_write_behind_the_saved_list_makes_it_outdated(manager, lamp, monkeypatch):
+    """The app only knows link 1, and the incomplete read finds link 3 behind its end mark."""
+    mgr, _ = manager
+    fill(lamp, 1, 2, 3)
+    with monkeypatch.context() as m:
+        cut_reads(m, SLOTS[3])
+        assert await mgr.remove_link_record("lamp", HUB, 3, True) == 1
+    assert (await mgr.read_device("lamp"))["sane"]
+    assert [r["group"] for r in mgr.working_records("lamp")["records"]] == [1, 2]
+
+
 async def test_an_incomplete_read_of_an_unknown_device_is_not_saved(manager, lamp, monkeypatch):
     mgr, _ = manager
     mgr.raw_dbs.clear()

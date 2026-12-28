@@ -61,7 +61,9 @@ the Set button or by another program. What the app has as the end mark can be a 
   editor checks all its slots before the first write.
 - **Direct writes update the saved list**: link, unlink, remove, set level and applying a scene
   read the device, write, and save the result. The working copy and the baseline follow, and the
-  user's unwritten changes stay pending (`worktree.rebase`).
+  user's unwritten changes stay pending (`worktree.rebase`). If that read was incomplete, only
+  slots above the end mark of the older saved list are updated. A write at or below it shows that
+  the device's list is longer, so the saved one counts as outdated.
 - **The hub** picks its own slots, and its list is read before every write. The user's changes are
   carried over to that list, so links the app didn't know aren't deleted. Direct writes don't
   update its saved list: the next Read or Write does.
