@@ -494,7 +494,7 @@ async def check_slots(conn: HubConnection, device: Device, ops: list[LinkRecord]
                            device.address, offset)
             return False
         if not unchanged(got):
-            raise StaleList(f"nothing written: the links on {device.name} aren't the ones "
+            raise StaleList(f"nothing written to {device.name}: its links aren't the ones "
                             "last read, read the device again")
         if offset == end and got.is_high_water():
             slots.append(end - 8)  # the link is there already, so the end mark is below it
