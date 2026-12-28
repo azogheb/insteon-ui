@@ -147,15 +147,15 @@ async def test_linking_after_an_incomplete_read_overwrites_nothing(manager, lamp
 
 async def test_a_write_after_an_incomplete_read_overwrites_nothing(manager, lamp, monkeypatch):
     mgr, _ = manager
-    fill(lamp, 1, 2)
+    fill(lamp, 1, 2, 3)
     mgr.raw_dbs.clear()
     with monkeypatch.context() as m:
-        cut_reads(m, SLOTS[2])
+        cut_reads(m, SLOTS[3])
         mgr.edit_link("lamp", "modem", 9)
         assert (await mgr.write_device("lamp"))["writes"] == 0
-        assert links(lamp) == [1, 2]
-    assert len(mgr.raw_dbs["lamp"].records) == 2
-    lamp.records = [r for r in lamp.records if r[0] != SLOTS[0]]  # not sent this time
+        assert links(lamp) == [1, 2, 3]
+    assert len(mgr.raw_dbs["lamp"].records) == 3
+    lamp.records = [r for r in lamp.records if r[0] != SLOTS[1]]  # not sent this time
     assert (await mgr.read_device("lamp"))["sane"]  # with the records it already had
 
 
