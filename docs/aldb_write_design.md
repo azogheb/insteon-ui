@@ -34,16 +34,20 @@ changes silently disappeared.
   re-reads after writing and derives baseline the same way.
 - Return `{writes, expected}`; the UI warns when `writes < expected` (partial write).
 
-## Appending a link: order and confirmation
+## Order and confirmation
 An append is two writes: the new end mark one slot down, then the link over the old end mark.
 - **Stop at the first write that isn't confirmed.** If the new end mark got lost and the link
   is written anyway, the list has no end mark left.
+- **`writes` counts changes, not records.** The two records of one append would otherwise make up
+  for another change that failed.
 - **Only the written device can confirm a write**: a `0x50` ACK for command `0x2F` from its
   address. Late ACKs from other devices or for other commands don't count.
-- **An append is read back.** `0x2F` is also the read command, and its ACK is the same frame. It
+- **Every record is read back.** `0x2F` is also the read command, and its ACK is the same frame. It
   doesn't say which request or record it is for. So a late ACK of the read before the write, or
-  a repeated ACK, can hide a lost write. The link is only written once the slot below really
-  holds an end mark, and it only counts once its own slot holds it. No answer means no.
+  a repeated ACK, can hide a lost write. A removal would then count as done while the device still
+  reacts to the link. So a record only counts once its slot really holds it, and in an append the
+  link is only written once the slot below holds an end mark. No answer means no: the change stays
+  pending, and writing it again does no harm. This costs one more round trip per record.
 - **The first end mark ends the list.** If only the link got lost, the list has two end marks.
   The next append starts from the first one; below it the device would never see the link.
 
@@ -69,13 +73,6 @@ the Set button or by another program. What the app has as the end mark can be a 
 - **The hub** picks its own slots, and its list is read before every write. The user's changes are
   carried over to that list, so links the app didn't know aren't deleted. Direct writes don't
   update its saved list: the next Read or Write does.
-
-## What still relies on the ACK
-Changing or removing a link, or adding one in a free slot, still relies on the ACK alone. If a
-late or repeated ACK hides a lost write there, the list stays intact, but the app shows a change
-the device doesn't have. Reading the device again doesn't correct that, because records already
-known are kept. The slot editor writes its slots one by one, without the read-back, and goes on
-after a failed one.
 
 ## Error visibility (user request)
 - Backend: catch-all `Exception` handler returns `{"detail": "<Type>: <msg>"}` (500) and

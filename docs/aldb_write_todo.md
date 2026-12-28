@@ -8,7 +8,7 @@
 - [x] Truthful baseline: commit only ACKed pokes; baseline = links_from_db(dev.db)
 - [x] Return {writes, expected}; UI warns on partial writes
 - [x] Stop a write-plan at the first unconfirmed record; accept only the written device's ACK
-- [x] Read an append back: the new end mark before the link is written, then the link
+- [x] Read every record back before it counts; in an append, the new end mark before the link
 - [x] Append from the first end mark, so a half-done append is finished by the next write
 - [x] Read a slot before overwriting it; an outdated list writes nothing
 - [x] Save a device's list after link, unlink, remove, set level and applying a scene

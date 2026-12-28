@@ -52,6 +52,17 @@ async def test_write_keeps_the_end_mark_if_the_new_one_is_lost(manager, lamp):
     assert mgr.device_pending("lamp") == 0
 
 
+async def test_a_link_that_was_not_written_is_not_counted(manager, lamp):
+    """The first append is two records. They must not make up for the second one."""
+    mgr, _ = manager
+    lamp.lost_writes = {THIRD - 8}
+    for group in (9, 10):
+        mgr.edit_link("lamp", "modem", group)
+    result = await mgr.write_device("lamp")
+    assert links(lamp) == [1, 9]
+    assert result["writes"] == 1 and result["expected"] == 2
+
+
 async def test_linking_keeps_the_end_mark_if_the_new_one_is_lost(manager, lamp):
     mgr, _ = manager
     lamp.lost_writes = {THIRD}
@@ -149,6 +160,54 @@ async def test_a_repeated_ack_does_not_confirm_the_link(manager, lamp, monkeypat
     lamp.lost_writes = set()
     await mgr.write_device("lamp")
     assert links(lamp) == [1, 9]
+    assert mgr.device_pending("lamp") == 0
+
+
+@pytest.mark.parametrize("change", [
+    lambda mgr: mgr.edit_remove_record("lamp", HUB, 1, False),
+    lambda mgr: mgr.edit_level("lamp", HUB, 1, 128, 28, 1),
+], ids=["remove", "level"])
+async def test_a_repeated_ack_does_not_confirm_a_change(manager, lamp, monkeypatch, change):
+    """The write got lost, and the read before it is confirmed again."""
+    mgr, sim = manager
+    lamp.set_record(TOP, 0xA2, 1, HUB, [255, 28, 1])
+    mgr.raw_dbs.clear()
+    await mgr.read_device("lamp")
+    before = list(lamp.records)
+    late_acks(sim, monkeypatch, "read")
+    await aldb_service.read_one_record(mgr.conn, mgr.get_device("lamp"), TOP)
+    lamp.lost_writes = {TOP}
+    change(mgr)
+    assert (await mgr.write_device("lamp"))["writes"] == 0
+    assert lamp.records == before and mgr.device_pending("lamp") == 1
+
+
+async def test_a_repeated_ack_does_not_confirm_a_slot(manager, lamp, monkeypatch):
+    mgr, sim = manager
+    late_acks(sim, monkeypatch, "read")
+    await aldb_service.read_one_record(mgr.conn, mgr.get_device("lamp"), TOP)
+    lamp.lost_writes = {TOP}
+    result = await mgr.write_aldb_slots("lamp", [
+        {"offset": TOP, "addr": HUB, "group": 9, "type": 0xE2, "data": [3, 28, 9]}])
+    assert result["written"] == 0 and result["failed"] == [TOP]
+    assert mgr.aldb_rows("lamp")["rows"][0]["group"] == 1
+
+
+async def test_a_removal_without_an_answer_to_the_read_stays_pending(manager, lamp, monkeypatch):
+    """It arrived, but the app can't know. Writing again finds that out."""
+    mgr, _ = manager
+    read = aldb_service.read_one_record
+
+    async def silent_once_written(*args, **kw):
+        return None if lamp.dump_order()[0][1] == 0x22 else await read(*args, **kw)
+
+    mgr.edit_remove_record("lamp", HUB, 1, True)
+    with monkeypatch.context() as m:
+        m.setattr(aldb_service, "read_one_record", silent_once_written)
+        assert (await mgr.write_device("lamp"))["writes"] == 0
+    assert lamp.dump_order()[0][1] == 0x22 and mgr.device_pending("lamp") == 1
+
+    assert (await mgr.write_device("lamp"))["writes"] == 1
     assert mgr.device_pending("lamp") == 0
 
 
