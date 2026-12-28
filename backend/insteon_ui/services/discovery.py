@@ -27,7 +27,7 @@ async def identify(conn: HubConnection, device: Device, timeout: float = 5.0):
     reply = await conn.request(
         device.get_id_msg(),
         lambda m: (m.get_command_number() == 0x50 and m.is_of_type(MsgType.BROADCAST)
-                   and m.get_byte("command1") == 0x01
+                   and m.get_byte("command1") in parse.ID_BROADCASTS
                    and m.get_addr("fromAddress") == device.address),
         timeout)
     return None if reply is None else parse.parse_device_id(reply)

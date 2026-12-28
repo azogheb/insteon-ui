@@ -10,6 +10,7 @@ from insteon_ui.transport.iostream import IOStream
 
 KEYPAD_ID = "02501122330141458b0100"  # 11.22.33: devcat 01, subcat 41
 RELAY_ID = "0250223344022a458b0100"  # 22.33.44: devcat 02, subcat 2A
+REMOTE_ID = "02502233440010368b0200"  # 22.33.44: devcat 00, subcat 10, only controls others
 RELAY_PRESSED = "0250223344000001cf1100"  # 22.33.44: its button was pressed
 
 
@@ -61,6 +62,11 @@ async def test_only_another_devices_broadcast_is_no_reply():
 async def test_button_press_on_the_probed_device_is_not_its_id():
     info = await _identify(RELAY_PRESSED, RELAY_ID)
     assert (info.dev_cat, info.sub_cat) == (0x02, 0x2A)
+
+
+async def test_a_remote_is_identified():
+    info = await _identify(REMOTE_ID)
+    assert (info.dev_cat, info.sub_cat) == (0x00, 0x10)
 
 
 async def test_sync_removes_an_absent_device_when_another_one_answers(
