@@ -52,6 +52,17 @@ async def test_write_keeps_the_end_mark_if_the_new_one_is_lost(manager, lamp):
     assert mgr.device_pending("lamp") == 0
 
 
+async def test_a_link_that_was_not_written_is_not_counted(manager, lamp):
+    """The first append is two records. They must not make up for the second one."""
+    mgr, _ = manager
+    lamp.lost_writes = {THIRD - 8}
+    for group in (9, 10):
+        mgr.edit_link("lamp", "modem", group)
+    result = await mgr.write_device("lamp")
+    assert links(lamp) == [1, 9]
+    assert result["writes"] == 1 and result["expected"] == 2
+
+
 async def test_linking_keeps_the_end_mark_if_the_new_one_is_lost(manager, lamp):
     mgr, _ = manager
     lamp.lost_writes = {THIRD}

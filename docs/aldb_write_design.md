@@ -38,6 +38,8 @@ changes silently disappeared.
 An append is two writes: the new end mark one slot down, then the link over the old end mark.
 - **Stop at the first write that isn't confirmed.** If the new end mark got lost and the link
   is written anyway, the list has no end mark left.
+- **`writes` counts changes, not records.** The two records of one append would otherwise make up
+  for another change that failed.
 - **Only the written device can confirm a write**: a `0x50` ACK for command `0x2F` from its
   address. Late ACKs from other devices or for other commands don't count.
 - **An append is read back.** `0x2F` is also the read command, and its ACK is the same frame. It

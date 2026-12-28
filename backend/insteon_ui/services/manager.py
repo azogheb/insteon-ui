@@ -1343,4 +1343,5 @@ class InsteonManager:
         # records). Anything that failed still differs from working and stays pending.
         self.baseline[name] = self._copy_links(worktree.links_from_db(dev.db))
         self._save_raw_dbs()
-        return written
+        # changes, not records: an append is two, and would hide one that failed
+        return max(0, total - self.device_pending(name))
