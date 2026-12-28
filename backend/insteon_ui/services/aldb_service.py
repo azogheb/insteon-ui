@@ -464,34 +464,36 @@ async def _read_slot(conn: HubConnection, device: Device, offset: int,
     return got
 
 
-async def check_unused_slots(conn: HubConnection, device: Device,
-                             ops: list[LinkRecord]) -> bool:
-    """Before writing ``ops``: is every slot that ``device.db`` has as free still free, and
-    is the end of the list still where it was, if they move it?
+async def check_slots(conn: HubConnection, device: Device, ops: list[LinkRecord]) -> bool:
+    """Before writing ``ops``: does every slot they change still hold what ``device.db`` has
+    there, and is the end of the list still where it was, if they move it?
 
     Raises ``StaleList`` if not, because a link the app doesn't know would be overwritten.
-    False means the device didn't answer. Changing or removing a known link isn't checked."""
+    False means the device didn't answer."""
     db = device.db
     end = db.find_stop_record_addresses()[1]
     plan = {rec.offset: rec for rec in ops}
-    slots = [offset for offset in plan
-             if (known := db.record_at(offset)) is not None
-             and not known.is_valid() and offset >= end]
+    # A link at the very end means an incomplete list, read just now: it isn't free, but known.
+    slots = [offset for offset in plan if (known := db.record_at(offset)) is not None
+             and (offset > end or (offset == end and not known.is_valid()))]
     if any(not rec.is_high_water() for rec in ops) and end not in slots:  # a new end mark
         slots.append(end)
 
-    def unused(got: LinkRecord) -> bool:
+    def unchanged(got: LinkRecord) -> bool:
         if got.offset in plan and _holds(got, plan[got.offset]):
             return True  # written before, but not confirmed
+        known = db.record_at(got.offset)
+        if got.offset > end and known.is_valid():
+            return _holds(got, known)
         return got.type & 0x82 == (0x02 if got.offset > end else 0x00)
 
     for offset in slots:
-        got = await _read_slot(conn, device, offset, unused)
+        got = await _read_slot(conn, device, offset, unchanged)
         if got is None:
             logger.warning("ALDB {}: no answer when checking {:#06x}, nothing written",
                            device.address, offset)
             return False
-        if not unused(got):
+        if not unchanged(got):
             raise StaleList(f"nothing written: the links on {device.name} aren't the ones "
                             "last read, read the device again")
         if offset == end and got.is_high_water():

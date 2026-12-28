@@ -210,6 +210,23 @@ async def test_a_link_the_app_has_not_read_is_not_overwritten(manager, lamp, now
     assert sorted(links(lamp)) == sorted([*filter(None, now), 9])
 
 
+@pytest.mark.parametrize("change", [
+    lambda mgr: mgr.edit_remove_record("lamp", HUB, 1, False),
+    lambda mgr: mgr.edit_level("lamp", HUB, 1, 128, 28, 1),
+], ids=["remove", "level"])
+async def test_a_link_that_took_the_slot_of_a_known_one_is_kept(manager, lamp, change):
+    mgr, _ = manager
+    lamp.set_record(SLOTS[0], 0xA2, 1, HUB, [255, 28, 1])
+    mgr.raw_dbs.clear()
+    await mgr.read_device("lamp")
+    lamp.set_record(SLOTS[0], 0xA2, 7, HUB, [255, 28, 1])
+    before = list(lamp.records)
+    change(mgr)
+    result = await mgr.write_device("lamp")
+    assert lamp.records == before
+    assert result["writes"] == 0 and "read" in result["error"]
+
+
 async def fails(conn, device, **kw):
     raise OSError("the hub is gone")
 

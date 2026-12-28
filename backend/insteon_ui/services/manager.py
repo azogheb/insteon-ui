@@ -503,7 +503,7 @@ class InsteonManager:
         next write would use the old list, and overwrite what this one added."""
         conn = self._require_conn()
         n = 0
-        if await aldb_service.check_unused_slots(conn, dev, ops):
+        if await aldb_service.check_slots(conn, dev, ops):
             n = await aldb_service.apply_device_plan(conn, dev, ops)
         if dev.last_aldb_complete:
             self.raw_dbs[dev.name] = dev.db
@@ -1302,11 +1302,11 @@ class InsteonManager:
         return f"the saved links of {name} are outdated or incomplete, read the device again"
 
     async def _check_saved_list(self, dev: Device, ops: list[LinkRecord]) -> bool:
-        """``check_unused_slots`` for a saved list. An outdated one isn't used again."""
+        """``check_slots`` for a saved list. An outdated one isn't used again."""
         if dev.name in self.stale_lists:
             raise aldb_service.StaleList(self._stale_message(dev.name))
         try:
-            return await aldb_service.check_unused_slots(self._require_conn(), dev, ops)
+            return await aldb_service.check_slots(self._require_conn(), dev, ops)
         except aldb_service.StaleList:
             self.stale_lists.add(dev.name)
             raise

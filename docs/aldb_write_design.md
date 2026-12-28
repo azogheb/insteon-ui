@@ -50,23 +50,21 @@ An append is two writes: the new end mark one slot down, then the link over the 
 ## The saved list can be outdated
 A write plans with the saved list, which can be older than the device's own: a link was added with
 the Set button or by another program. What the app has as the end mark can be a link by now.
-- **Look before overwriting** (`check_unused_slots`): a slot that the app has as free, or as the
-  end mark, is read first. If it holds something else, nothing is written there and the device
-  must be read again. Until then the app writes nothing more with that list, and the next Read
-  starts from scratch. If that read fails, the list and the unwritten changes are kept, and the
-  list still counts as outdated. No answer writes nothing either, but can simply be tried again. A
-  slot that already holds the very link to be written is fine: its ACK got lost the last time.
+- **Look before overwriting** (`check_slots`): the slot is read first, whether the app has it as
+  free, as the end mark or as the link to change or remove. If it holds something else, nothing is
+  written there and the device must be read again. Until then the app writes nothing more with that
+  list, and the next Read starts from scratch. If that read fails, the list and the unwritten
+  changes are kept, and the list still counts as outdated. No answer writes nothing either, but can
+  simply be tried again. A slot that already holds the very link to be written is fine: its ACK got
+  lost the last time.
 - New links are written before changes and removals, so an outdated list is noticed early. The slot
   editor checks all its slots before the first write.
 - **Direct writes update the saved list**: link, unlink, remove, set level and applying a scene
   read the device, write, and save the result. The working copy and the baseline follow, and the
   user's unwritten changes stay pending (`worktree.rebase`).
-
 - **The hub** picks its own slots, and its list is read before every write. The user's changes are
-  carried over to that list, so links the app didn't know aren't deleted.
-
-Not covered: a link that is changed or removed isn't read first. If another program moved links
-around, that slot can hold a different one.
+  carried over to that list, so links the app didn't know aren't deleted. Direct writes don't
+  update its saved list: the next Read or Write does.
 
 ## What still relies on the ACK
 Changing or removing a link, or adding one in a free slot, still relies on the ACK alone. If a
