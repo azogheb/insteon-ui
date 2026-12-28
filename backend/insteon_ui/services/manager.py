@@ -1232,10 +1232,20 @@ class InsteonManager:
         start = time.monotonic()
         done = 0
         summary = []
+        failed = None
+
+        async def write(name: str, on_progress) -> int:
+            nonlocal failed
+            try:
+                return await self._write_device_links(name, on_progress)
+            except aldb_service.ModemReadError as e:  # the other devices can still be written
+                failed = e
+                return 0
+
         async with self._fast_poll():
             for name in names:
                 self._publish_progress("write", done, grand_total, name, start)
-                n = await self._write_device_links(
+                n = await write(
                     name, on_progress=lambda i, _t, _b=done, _n=name:
                         self._publish_progress("write", _b + i, grand_total, _n, start))
                 summary.append({"name": name, "writes": n, "expected": pending[name]})
@@ -1244,6 +1254,11 @@ class InsteonManager:
                 done += pending[name]
         self._publish_progress("write", grand_total, grand_total, None, start)
         self._save_worktree()
+        if failed is not None:
+            others = [n for n in names if not isinstance(self.devices[n], Modem)]
+            written = sum(not self.device_pending(n) for n in others)
+            raise aldb_service.ModemReadError(
+                f"{failed} ({written} of {len(others)} other devices were written)") from failed
         return {"devices": summary}
 
     @hub_op("long")
@@ -1255,11 +1270,13 @@ class InsteonManager:
         expected = self.device_pending(name)
         start = time.monotonic()
         self._publish_progress("write", 0, max(expected, 1), name, start)
-        async with self._fast_poll():
-            n = await self._write_device_links(
-                name, on_progress=lambda i, _t: self._publish_progress(
-                    "write", i, max(expected, 1), name, start))
-        self._publish_progress("write", max(expected, 1), max(expected, 1), None, start)
+        try:
+            async with self._fast_poll():
+                n = await self._write_device_links(
+                    name, on_progress=lambda i, _t: self._publish_progress(
+                        "write", i, max(expected, 1), name, start))
+        finally:  # the UI shows the progress until it is done
+            self._publish_progress("write", max(expected, 1), max(expected, 1), None, start)
         audit.info("WRITE {}: {}/{} applied, {} still pending", name, n, expected,
                    self.device_pending(name))
         self._save_worktree()

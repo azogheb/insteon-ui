@@ -5,6 +5,7 @@ import pytest
 from insteon_ui.devices.linkdb import DB, LinkRecord
 from insteon_ui.protocol.address import InsteonAddress
 from insteon_ui.services import aldb_service, store
+from insteon_ui.services.manager import InsteonManager
 from insteon_ui.transport.simhub import _ModemRecord
 
 LAMP = "22.33.44"
@@ -104,6 +105,54 @@ async def test_nothing_is_written(manager, monkeypatch):
 
     await mgr.write_device("modem")
     assert len(sim.modem_records) == 1 and mgr.device_pending("modem") == 0
+
+
+@pytest.mark.parametrize("write", ["write_all", "write_device"])
+async def test_a_failed_read_ends_the_progress(manager, monkeypatch, write):
+    """The UI shows it until it is done."""
+    mgr, _ = manager
+    mgr.edit_upsert_record("modem", LAMP, 1, True, [0, 0, 1])
+    progress = []
+    monkeypatch.setattr(mgr.eventbus, "publish", progress.append)
+    never_agree(monkeypatch)
+    with pytest.raises(aldb_service.ModemReadError):
+        await (mgr.write_all() if write == "write_all" else mgr.write_device("modem"))
+    assert [e["done"] for e in progress if e["type"] == "progress"][-1]
+
+
+async def test_the_other_devices_are_still_written(manager, monkeypatch):
+    """And what was written doesn't show up as pending again after a restart."""
+    mgr, sim = manager
+    names = ("lamp", "modem", "fan")
+    mgr.devices = {name: mgr.devices[name] for name in names}
+    await mgr.read_all()
+    for name in names:
+        mgr.edit_upsert_record(name, "77.88.99", 1, True, [0, 0, 1])
+    never_agree(monkeypatch)
+    with pytest.raises(aldb_service.ModemReadError,
+                       match=r"try again \(2 of 2 other devices were written\)"):
+        await mgr.write_all()
+    for addr in (LAMP, "55.66.77"):
+        assert str(sim.devices[addr].dump_order()[0][3]) == "77.88.99"
+    restarted = InsteonManager(mgr.config)
+    assert {name: restarted.device_pending(name) for name in names} == {
+        "lamp": 0, "modem": 1, "fan": 0}
+
+
+async def test_the_error_does_not_count_a_device_that_did_not_answer(manager, monkeypatch):
+    mgr, sim = manager
+    await mgr.read_all()
+    for name in ("lamp", "fan", "modem"):
+        mgr.edit_upsert_record(name, "77.88.99", 1, True, [0, 0, 1])
+    never_agree(monkeypatch)
+    apply = aldb_service.apply_device_plan
+
+    async def fan_is_silent(conn, dev, plan, **kw):
+        return 0 if dev.name == "fan" else await apply(conn, dev, plan, **kw)
+
+    monkeypatch.setattr(aldb_service, "apply_device_plan", fan_is_silent)
+    with pytest.raises(aldb_service.ModemReadError, match="1 of 2 other devices"):
+        await mgr.write_all()
 
 
 async def test_a_failed_check_after_a_write_is_settled_by_the_next_write(manager, monkeypatch):

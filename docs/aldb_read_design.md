@@ -95,6 +95,7 @@ answer to a later request.
   real hub once sent one with an extra byte inside the link's address. It passed for a link to
   another device. If no two reads agree, nothing is shown, saved or written. If that happens
   after a write, the changes stay pending, and the next write compares them with a fresh read.
+  Writing all devices goes on with the others, and reports the error at the end.
 
 ### Retire / simplify
 - `read_device_db_robust` and `read_device_db_sequential` (bulk-vs-peek juggling,
