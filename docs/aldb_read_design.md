@@ -58,17 +58,41 @@ streaming reader** that accumulates by offset and stops as soon as the work is d
 - `on_record(count, offset, is_stop)` fires on each NEW offset → per-record progress.
 - `seed` lets a re-read start from records already known (cheap convergence, and
   lets a genuinely lossy device still benefit from union-across-reads).
-- A record that the device sends now replaces the seeded one in the same slot.
+- A record that the device sends now replaces the seeded one in the same slot, if its
+  checksum is right. A garbled one must not replace a link. Without a checksum, the device
+  has to send the same twice. If the read ends before that, all seeded links that the device
+  hasn't sent are forgotten: the record can be right, and then the others are in doubt, too.
+- **A new record without a checksum counts at once.** A garbled one can't be told from a right
+  one on such a device, only its end mark is asked for again.
+- **Bits 3 and 4 of a record's flags don't count in that comparison.** They are a "smart hop
+  count" (SmartLabs' I2CS developer note, 2012), which a device changes by itself in
+  controller records: `0xE2`, `0xEA`, `0xF2` and `0xFA` are the same link. The record that the
+  device sent is kept.
+- **A seeded list can be from before the device was linked anew.** A real keypad answers
+  single reads below its end mark with zeros, which read as an end mark, so the old links
+  would come out as a complete list. The first and the last of them are therefore asked for
+  again, and so is a seeded end mark. If one doesn't come, the list is requested, and as long
+  as nothing has shown it, the read is incomplete. Once a seeded link turns out to be wrong,
+  all of them are forgotten, also if the read then breaks off: the next one couldn't tell
+  which are in doubt. The same goes for a last link that nothing confirmed, if the read found
+  new links below it.
+- **A single link changed in the middle is not noticed** while a list is continued from a seed.
+  Only a read without one, or one that finds another seeded link wrong, shows it.
+- **A long seeded list is continued record by record**, for up to twice as many as it has,
+  while that is quick enough to be done within 0.7 s per slot of the list (`LIST_PACE`).
+  A dump would repeat the seeded records first (0.35 s each, against about 0.5 s for a single
+  read), and a long one often breaks off before it gets to the missing ones.
 - Completion flag = **no gap from the top (`0x0FFF`) down to the first stop record**.
   A gap-free prefix without a stop can still be truncated, and a stop alone can sit
   below a gap. Slots below the first stop are not part of the list and are left out.
 - **The stop is asked for once more on every read.** A wrong one would cut off real links,
   and the next write would then overwrite them. If the answer is a link, a third one decides.
-  Without an answer the stop counts, unless there are records below it.
+  Without an answer, a stop that came in this read counts, unless there are records below it.
 
 ### Budgets
 - `budget` (70s): give up once the device is quiet and this long has passed without a NEW
-  record. A dump that is under way is not cut short, so ~300 links (several minutes) are
+  record. The time in which a dump repeats known records doesn't count: on a list of 200
+  links that alone takes 70s. A dump that is under way is not cut short, so ~300 links (several minutes) are
   read to the end.
 - `limit` (600s) caps the whole read. A full list of 512 slots takes ~8.5 minutes at
   1 record/s.
