@@ -21,6 +21,11 @@ class Modem(Device):
     """Insteon PowerLinc Modem / hub PLM."""
 
     model = "modem"
+    #: Address of the first link record in the modem's memory: None = not known yet,
+    #: 0 = this modem can't be read by address (see aldb_service.read_modem_db).
+    memory_top: int | None = None
+    #: reads that didn't find the links by address, though the modem has some
+    memory_misses: int = 0
 
     # --- ManageALLLinkRecord builders ------------------------------------
     def make_manage_record_msg(self, control_code: int, record_flags: int, group: int,

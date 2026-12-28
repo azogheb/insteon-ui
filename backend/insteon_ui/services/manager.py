@@ -128,6 +128,9 @@ class InsteonManager:
     # --- lifecycle -------------------------------------------------------
     async def connect(self) -> None:
         self.conn = HubConnection(self._make_stream())
+        for dev in (self.modem, *self.devices.values()):
+            if isinstance(dev, Modem):  # it can be another hub now
+                dev.memory_top, dev.memory_misses = None, 0
         self.conn.add_listener(self.eventlog.record)  # inbound
         self.conn.on_send = self.eventlog.record       # outbound
         self.conn.add_listener(
