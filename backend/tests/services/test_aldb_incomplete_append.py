@@ -17,15 +17,16 @@ END = (0x00, 0, InsteonAddress("00.00.00"), [0, 0, 0])
 @pytest.fixture
 def lamp(manager, monkeypatch):
     """The simulated lamp with three links. Its dump stops after the first two, and it
-    doesn't answer requests for single records."""
+    doesn't answer requests for single records, except for the slots in ``sim.answers``."""
     read = aldb_service.read_device_db_streaming
     monkeypatch.setattr(aldb_service, "read_device_db_streaming", lambda conn, dev, **kw: read(
         conn, dev, **{**kw, "budget": 0.2, "silence": 0.05}))
     sim = manager[1]
     answer = sim._device_ext
-    sim.deaf = True
+    sim.deaf, sim.answers = True, set()
     monkeypatch.setattr(sim, "_device_ext", lambda dev, msg, c1: None if (
         sim.deaf and msg.get_byte("userData2") == 0 and msg.get_byte("userData5") == 1
+        and msg.get_byte("userData3") << 8 | msg.get_byte("userData4") not in sim.answers
     ) else answer(dev, msg, c1))
     lamp = sim.devices["22.33.44"]
     lamp.records = [
@@ -83,8 +84,9 @@ async def test_a_new_link_stays_pending_after_an_incomplete_read(manager, lamp):
 
 
 async def test_a_link_can_still_be_removed_after_an_incomplete_read(manager, lamp):
-    """The record's own position is known, so nothing else can be overwritten."""
-    mgr, _ = manager
+    """The record's own position is known, and the device can confirm it."""
+    mgr, sim = manager
+    sim.answers = {0xFF7}
     assert await mgr.remove_link_record("lamp", "11.11.11", 2, True) == 1
     assert [r[1] & 0x80 for r in lamp.records if r[0] == 0xFF7] == [0]
     assert len(lamp.records) == 4
@@ -102,6 +104,7 @@ async def test_a_write_behind_the_saved_list_does_not_spoil_it(manager, outdated
     """The read before the write only gets link 3, behind the end mark of the saved list."""
     mgr, sim = manager
     outdated.dump_order = lambda: outdated.records[2:3]
+    sim.answers = {0xFEF}
     mgr.edit_link("lamp", "fan", 9)
     await mgr.write_device("lamp")
     mgr.edit_remove_record("lamp", str(HUB), 3, True)
@@ -176,7 +179,8 @@ async def test_the_saved_list_is_kept_if_it_can_not_be_read_before_a_write(manag
 
 async def test_what_was_written_is_saved_after_an_incomplete_read(manager, reused):
     """The read before the write gets only the record to remove."""
-    mgr, _ = manager
+    mgr, sim = manager
+    sim.answers = {0xFF7}
     reused.records[1] = (0xFF7, 0xE2, 5, FAN, [3, 28, 5])
     reused.dump_order = lambda: reused.records[1:2]
     assert (await mgr.write_device("lamp"))["writes"] == 1
