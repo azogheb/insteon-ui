@@ -408,22 +408,20 @@ async def apply_device_plan(conn: HubConnection, device: Device,
     the new end mark before it replaces the old one with the link, so going on without
     the first would leave the list with no end.
 
-    An append is also read back, record by record. A device confirms every read and write
-    with the same ACK, which doesn't say what it is for, so a late or repeated one can
-    hide a lost write."""
+    Every record is also read back. A device confirms every read and write with the same
+    ACK, which doesn't say what it is for, so a late or repeated one can hide a lost write."""
     def is_write_ack(m: Msg) -> bool:
         # A late ack from another device, or for another command, isn't this write's.
         return (_is_ack_of_direct(m) and m.get_byte("command1") == 0x2F
                 and m.get_addr("fromAddress") == device.address)
 
-    is_append = len(ops) > 1 and not ops[0].is_high_water()
     written = 0
     for rec in ops:
         for _ in range(retries):
             ack = await conn.request(device.set_record_msg_for(rec), is_write_ack, timeout)
             if ack is not None:
                 break
-        if ack is None or (is_append and not await _is_stored(conn, device, rec)):
+        if ack is None or not await _is_stored(conn, device, rec):
             logger.warning("ALDB {}: write at {:#06x} not confirmed, stopping after {}/{} "
                            "record(s)", device.address, rec.offset, written, len(ops))
             break
