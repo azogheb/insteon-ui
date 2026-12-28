@@ -120,6 +120,27 @@ async def test_a_changed_link_that_is_gone_is_not_added_again(manager, lamp):
     assert result["writes"] < result["expected"]  # the page warns about that
 
 
+@pytest.mark.parametrize("got", [[0], [1], [2], [0, 2]])
+async def test_a_removal_is_pending_until_every_copy_is_gone(manager, lamp, got):
+    """The device holds link 1 three times, and the reads don't get all of them."""
+    mgr, _ = manager
+    lamp.records = [(offset, 0xA2, 1, HUB, [level, 28, 1])
+                    for offset, level in ((0xFFF, 255), (0xFF7, 100), (0xFEF, 100))]
+    lamp.records.append((0xFE7, *END))
+    assert (await mgr.read_device("lamp"))["sane"]
+    mgr.read_status["lamp"] = False  # reading it again failed
+    mgr.edit_remove_record("lamp", str(HUB), 1, False)
+    lamp.dump_order = lambda: [sorted(lamp.records, key=lambda r: -r[0])[i] for i in got]
+    await mgr.write_device("lamp")
+    assert sum(r[1] >> 7 for r in lamp.records) == 2 and pending(mgr) == [("remove", 1)]
+
+    del lamp.dump_order  # now the whole list arrives
+    for _ in range(2):
+        assert pending(mgr) == [("remove", 1)]
+        await mgr.write_device("lamp")
+    assert groups(lamp) == [] and pending(mgr) == []
+
+
 async def test_links_added_with_the_slot_editor_are_not_removed(manager, lamp):
     mgr, _ = manager
     assert (await mgr.read_device("lamp"))["sane"]

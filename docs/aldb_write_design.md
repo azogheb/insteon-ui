@@ -43,6 +43,8 @@ changes silently disappeared.
   first carries the user's changes over to it. Otherwise a link nobody has seen yet would
   be removed, and one deleted on the device would be added again. A change to a link that is
   gone from the device is dropped, and `writes` stays below `expected`.
+- **A device can hold copies of a link.** If an incomplete read gets only some of them, the others
+  stay in the baseline (`worktree.missed`). Otherwise removing one copy would count as removing all.
 
 ## Error visibility (user request)
 - Backend: catch-all `Exception` handler returns `{"detail": "<Type>: <msg>"}` (500) and

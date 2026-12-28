@@ -1342,9 +1342,8 @@ class InsteonManager:
             if self.read_status[name] or not saved:
                 self.raw_dbs[name] = dev.db
             if not self.read_status[name]:  # it says nothing about links it didn't get
-                found = {link.key() for link in worktree.links_from_db(dev.db)}
-                missed = [link for link in self.baseline.get(name, [])
-                          if link.key() not in found]
+                missed = worktree.missed(self.baseline.get(name, []),
+                                         worktree.links_from_db(dev.db))
         before = {rec.offset: rec for rec in dev.db.get_records_as_array()}
         self._rebase(name, worktree.links_from_db(dev.db) + missed)
         ops = worktree.diff(self.working[name], self.baseline[name])
