@@ -41,7 +41,8 @@ changes silently disappeared.
 - **Only the user's own changes are pending.** The list a write works with can differ from
   the baseline: the write read it itself, or the slot editor changed it. `worktree.rebase`
   first carries the user's changes over to it. Otherwise a link nobody has seen yet would
-  be removed, and one deleted on the device would be added again.
+  be removed, and one deleted on the device would be added again. A change to a link that is
+  gone from the device is dropped, and `writes` stays below `expected`.
 
 ## Error visibility (user request)
 - Backend: catch-all `Exception` handler returns `{"detail": "<Type>: <msg>"}` (500) and

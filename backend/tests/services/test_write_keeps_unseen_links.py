@@ -107,6 +107,19 @@ async def test_links_missed_by_the_read_before_a_write_are_kept(manager, lamp):
     assert [r["group"] for r in mgr.working_records("lamp")["records"]] == [2]
 
 
+async def test_a_changed_link_that_is_gone_is_not_added_again(manager, lamp):
+    mgr, _ = manager
+    lamp.records[0] = (0xFFF, 0xA2, 1, HUB, [255, 28, 1])
+    assert (await mgr.read_device("lamp"))["sane"]
+    mgr.read_status["lamp"] = False  # reading it again failed
+    lamp.records[0] = (0xFFF, 0xE2, 7, FAN, [3, 28, 7])  # another program used its slot
+    before = list(lamp.records)
+    mgr.edit_level("lamp", str(HUB), 1, 128, 28, 1)
+    result = await mgr.write_device("lamp")
+    assert lamp.records == before and pending(mgr) == []
+    assert result["writes"] < result["expected"]  # the page warns about that
+
+
 async def test_links_added_with_the_slot_editor_are_not_removed(manager, lamp):
     mgr, _ = manager
     assert (await mgr.read_device("lamp"))["sane"]
