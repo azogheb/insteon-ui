@@ -89,6 +89,18 @@ async def test_a_hub_write_after_applying_a_scene_keeps_its_links(manager, lamp)
     assert {r.group for r in sim.modem_records} == {5, 9}
 
 
+async def test_a_change_to_a_link_that_is_gone_does_not_add_it(manager, lamp):
+    mgr, _ = manager
+    lamp.set_record(SLOTS[0], 0xA2, 1, HUB, [255, 28, 1])
+    mgr.raw_dbs.clear()
+    await mgr.read_device("lamp")
+    mgr.edit_level("lamp", HUB, 1, 128, 28, 1)
+    lamp.set_record(SLOTS[0], 0x22, 1, HUB, [255, 28, 1])  # removed by another program
+    await mgr.link("lamp", "modem", 5)
+    await write_twice(mgr)
+    assert links(lamp) == [5]
+
+
 async def test_linking_keeps_unwritten_changes_pending(manager, lamp):
     mgr, _ = manager
     mgr.edit_link("lamp", "modem", 9)
