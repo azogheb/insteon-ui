@@ -22,9 +22,9 @@ class BusyHub(FakeHub):
     """Fails requests with the given errors.
 
     ``sends``: one entry per send, ``(error, received)``; ``received`` says whether
-    the hub got the command although the client saw an error. ``polls``: errors for
-    the buffstatus requests made while ``fail_polls`` is set. ``clears``: errors for
-    the clear done when opening.
+    the hub got the command although the client saw an error. ``polls``: errors or
+    garbled pages for the buffstatus requests made while ``fail_polls`` is set.
+    ``clears``: errors for the clear done when opening.
     """
 
     def __init__(self, sends=(), polls=(), clears=()):
@@ -47,7 +47,10 @@ class BusyHub(FakeHub):
         if url.startswith("/1?") and self.clears:
             raise self.clears.pop(0)
         if url == "/buffstatus.xml" and self.fail_polls and self.polls:
-            raise self.polls.pop(0)
+            failure = self.polls.pop(0)
+            if isinstance(failure, Exception):
+                raise failure
+            return httpx.Response(200, text=failure)
         if not url.startswith("/3?"):
             return await super().get(url)
         self.tries += 1
@@ -119,7 +122,8 @@ async def test_open_retries_when_the_connection_was_not_made():
 @pytest.mark.asyncio
 async def test_failed_read_before_a_send_is_repeated():
     """write() first collects what is waiting. That only reads, so it can be repeated."""
-    hub = BusyHub(polls=[httpx.ReadTimeout("busy"), httpx.ConnectTimeout("busy")])
+    hub = BusyHub(polls=[httpx.ReadTimeout("busy"), httpx.ConnectTimeout("busy"),
+                         "<response><BS>not-hex-zz</BS></response>"])
     stream = _stream(hub, poll_ms=60_000)  # keep the poll loop out of the way
     await stream.open()
     await asyncio.sleep(0.01)

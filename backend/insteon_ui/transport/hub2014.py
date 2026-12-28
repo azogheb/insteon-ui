@@ -103,7 +103,8 @@ class Hub2014Stream(IOStream):
         # Drain anything already buffered so it isn't lost, then send.
         async with self._io_lock:
             # Collecting only reads, so any failure may be retried.
-            await self._retry(self._poll_once_locked, _NOT_CONNECTED + _NO_ANSWER)
+            await self._retry(self._poll_once_locked,
+                              (*_NOT_CONNECTED, *_NO_ANSWER, ValueError))  # a garbled page
             logger.debug("HUB send /3?{}=I=3 ({} bytes)", data.hex(), len(data))
             self._restart_unknown = True
             try:
